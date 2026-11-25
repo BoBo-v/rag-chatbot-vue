@@ -1,12 +1,24 @@
 <template>
-  <div ref="rootRef" class="ui-select-root" :class="[rootClass, { 'is-open': isOpen, 'is-disabled': disabled }]">
+  <div
+    ref="rootRef"
+    class="ui-select-root"
+    :class="[
+      rootClass,
+      `is-align-${align}`,
+      `is-size-${size}`,
+      { 'is-open': isOpen, 'is-disabled': disabled }
+    ]"
+  >
     <button
       type="button"
       class="ui-select-trigger"
       :class="triggerClass"
       :disabled="disabled"
       :title="title || selectedLabel"
+      :aria-expanded="isOpen"
+      aria-haspopup="listbox"
       @click.stop="toggle"
+      @keydown="handleTriggerKeydown"
     >
       <slot name="trigger" :selected="selectedOption" :label="selectedLabel">
         <span class="ui-select-label">{{ selectedLabel }}</span>
@@ -14,17 +26,19 @@
       <ChevronDown :size="chevronSize" class="ui-select-chevron" :class="{ open: isOpen }" aria-hidden="true" />
     </button>
 
-    <div v-if="isOpen" class="ui-select-dropdown" :class="dropdownClass" role="menu">
+    <div v-if="isOpen" class="ui-select-dropdown" :class="dropdownClass" role="listbox">
       <div v-if="headerText" class="ui-select-dropdown-header">
         <span>{{ headerText }}</span>
       </div>
       <div class="ui-select-dropdown-list">
         <button
-          v-for="opt in options"
+          v-for="(opt, idx) in options"
           :key="opt.value"
           type="button"
           class="ui-select-item"
-          :class="{ active: opt.value === modelValue, disabled: opt.disabled }"
+          :class="{ active: opt.value === modelValue, focused: idx === activeIndex, disabled: opt.disabled }"
+          role="option"
+          :aria-selected="opt.value === modelValue"
           :disabled="opt.disabled"
           @click.stop="select(opt.value)"
         >
@@ -50,12 +64,14 @@ export interface UiSelectOption {
 
 const props = withDefaults(defineProps<{
   modelValue?: string | number
-  options: UiSelectOption[]
+  options?: UiSelectOption[]
   placeholder?: string
   headerText?: string
   title?: string
   disabled?: boolean
   chevronSize?: number
+  align?: 'left' | 'right'
+  size?: 'sm' | 'md'
   rootClass?: string
   triggerClass?: string
   dropdownClass?: string
@@ -67,6 +83,8 @@ const props = withDefaults(defineProps<{
   title: '',
   disabled: false,
   chevronSize: 11,
+  align: 'left',
+  size: 'sm',
   rootClass: '',
   triggerClass: '',
   dropdownClass: '',
@@ -79,6 +97,7 @@ const emit = defineEmits<{
 
 const rootRef = ref<HTMLElement | null>(null)
 const isOpen = ref(false)
+const activeIndex = ref(-1)
 
 const selectedOption = computed(() => props.options.find(opt => opt.value === props.modelValue))
 const selectedLabel = computed(() => selectedOption.value?.label ?? props.placeholder)
@@ -86,12 +105,44 @@ const selectedLabel = computed(() => selectedOption.value?.label ?? props.placeh
 function toggle() {
   if (props.disabled) return
   isOpen.value = !isOpen.value
+  if (isOpen.value) {
+    activeIndex.value = props.options.findIndex(opt => opt.value === props.modelValue)
+  }
 }
 
 function select(value: string | number) {
   emit('update:modelValue', value)
   emit('change', value)
   isOpen.value = false
+}
+
+function handleTriggerKeydown(event: KeyboardEvent) {
+  if (props.disabled) return
+  const enabledIndices = props.options
+    .map((opt, idx) => (opt.disabled ? -1 : idx))
+    .filter(idx => idx !== -1)
+  if (!enabledIndices.length) return
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (!isOpen.value) {
+      isOpen.value = true
+      const current = enabledIndices.indexOf(props.options.findIndex(opt => opt.value === props.modelValue))
+      activeIndex.value = current >= 0 ? enabledIndices[current] : enabledIndices[0]
+      return
+    }
+    const pos = enabledIndices.indexOf(activeIndex.value)
+    const nextPos = event.key === 'ArrowDown'
+      ? (pos + 1) % enabledIndices.length
+      : (pos - 1 + enabledIndices.length) % enabledIndices.length
+    activeIndex.value = enabledIndices[nextPos]
+  } else if (event.key === 'Enter' && isOpen.value && activeIndex.value >= 0) {
+    event.preventDefault()
+    const opt = props.options[activeIndex.value]
+    if (opt && !opt.disabled) {
+      select(opt.value)
+    }
+  }
 }
 
 function handleOutsideClick(event: MouseEvent) {
@@ -234,6 +285,25 @@ onBeforeUnmount(() => {
   cursor: pointer;
   box-sizing: border-box;
   transition: all var(--motion-fast, 0.15s) ease;
+}
+
+.ui-select-root.is-size-md .ui-select-trigger {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  background: var(--bg-input);
+}
+
+.ui-select-root.is-align-right .ui-select-dropdown {
+  left: auto;
+  right: 0;
+}
+
+.ui-select-item.focused:not(:disabled) {
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
 }
 
 .ui-select-item:hover:not(:disabled) {

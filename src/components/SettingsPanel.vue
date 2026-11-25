@@ -449,7 +449,8 @@
                     :aria-pressed="draft.scenario !== 'general'"
                     @click="applyScenarioPreset('ticket')"
                   >
-                    🛠️ 工单排障决策
+                    <Wrench :size="14" aria-hidden="true" style="margin-right: 5px; vertical-align: -2px;" />
+                    工单排障决策
                   </button>
                   <button
                     type="button"
@@ -458,7 +459,8 @@
                     :aria-pressed="draft.scenario === 'general'"
                     @click="applyScenarioPreset('general')"
                   >
-                    📚 通用知识库问答
+                    <BookOpen :size="14" aria-hidden="true" style="margin-right: 5px; vertical-align: -2px;" />
+                    通用知识库问答
                   </button>
                 </div>
               </div>
@@ -593,6 +595,7 @@
 import { computed, nextTick, onUnmounted, reactive, ref, watch, type Component } from 'vue'
 import {
   AlertCircle,
+  BookOpen,
   Bot,
   CheckCircle2,
   ChevronRight,
@@ -613,6 +616,7 @@ import {
   TestTube2,
   Trash2,
   Waypoints,
+  Wrench,
   X,
 } from 'lucide-vue-next'
 import { persistSettings, settings, DEFAULT_TICKET_PROMPT, DEFAULT_GENERAL_PROMPT } from '../stores/settings'

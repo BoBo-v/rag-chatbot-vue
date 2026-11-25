@@ -218,7 +218,8 @@
       <!-- 自定义报障输入提示栏 -->
       <div v-if="isCustomPrompt" class="custom-prompt-alert">
         <span class="custom-prompt-text">
-          ⚠️ 当前已修改报障文本：离线沙盒仅回放【{{ currentScenario.title }}】预置依据与标准草稿，不随输入内容改变判定。
+          <TriangleAlert :size="14" class="custom-prompt-icon" aria-hidden="true" />
+          当前已修改报障文本：离线沙盒仅回放【{{ currentScenario.title }}】预置依据与标准草稿，不随输入内容改变判定。
         </span>
         <button
           type="button"
@@ -329,6 +330,7 @@ import {
   Send,
   Sparkles,
   Square,
+  TriangleAlert,
 } from 'lucide-vue-next'
 import DemoControls from './DemoControls.vue'
 import DemoCopyModal from './DemoCopyModal.vue'
@@ -1014,13 +1016,16 @@ watch(
 }
 
 .custom-prompt-text {
-  color: #b45309;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
   font-weight: 500;
   line-height: 1.4;
 }
 
-[data-theme='dark'] .custom-prompt-text {
-  color: #fbbf24;
+.custom-prompt-icon {
+  flex-shrink: 0;
 }
 
 .custom-prompt-reset-btn {

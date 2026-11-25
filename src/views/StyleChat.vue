@@ -717,7 +717,9 @@ v-for="(img, idx) in msg.images" :key="idx"
                 :title="'当前模式：' + (currentSettings.scenario === 'general' ? '通用知识库问答' : '技术支持工单决策') + ' (点击切换模式与提示词预设)'"
                 @click="toggleScenario"
               >
-                <span>{{ currentSettings.scenario === 'general' ? '📚 知识库问答' : '🛠️ 工单决策' }}</span>
+                <BookOpen v-if="currentSettings.scenario === 'general'" :size="13" aria-hidden="true" />
+                <Wrench v-else :size="13" aria-hidden="true" />
+                <span>{{ currentSettings.scenario === 'general' ? '知识库问答' : '工单决策' }}</span>
               </button>
             </div>
             <div class="toolbar-right">
@@ -772,6 +774,7 @@ v-for="(img, idx) in msg.images" :key="idx"
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  BookOpen,
   BookUp2,
   Cable,
   Check,
@@ -802,6 +805,7 @@ import {
   Square,
   Trash2,
   TriangleAlert,
+  Wrench,
   X,
 } from 'lucide-vue-next'
 import { useChatView } from '../composables/useChatView'

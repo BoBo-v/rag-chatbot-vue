@@ -62,7 +62,7 @@
       <div class="kb-vector-status-actions">
         <button type="button" class="kb-secondary" :disabled="reindexing || loadingVectorStatus" @click="handleReindex">
           <RefreshCw :size="13" :class="{ spinning: reindexing }" aria-hidden="true" />
-          {{ reindexing ? '同步中...' : '🔄 同步已有向量索引' }}
+          {{ reindexing ? '同步中...' : '同步已有向量索引' }}
         </button>
       </div>
     </section>
@@ -71,7 +71,7 @@
     <div v-if="activeUploadItem" class="kb-sse-pipeline">
       <div class="kb-sse-pipeline-left">
         <span class="kb-sse-pill">SSE 实时入库流</span>
-        <span class="kb-sse-filename font-mono">{{ getFileIcon(activeUploadItem.name) }} {{ activeUploadItem.name }} ({{ formatFileSize(activeUploadItem.size || 0) }})</span>
+        <span class="kb-sse-filename font-mono">{{ activeUploadItem.name }} ({{ formatFileSize(activeUploadItem.size || 0) }})</span>
       </div>
 
       <!-- 6 阶段进度节点 -->
@@ -252,7 +252,8 @@
           >
             <div class="kb-file-top">
               <span class="kb-file-name" :title="file.filename">
-                <span class="kb-file-icon">{{ getFileIcon(file.filename) }}</span>
+                <ImageIcon v-if="isImageFilename(file.filename)" class="kb-file-icon" :size="13" aria-hidden="true" />
+                <FileText v-else class="kb-file-icon" :size="13" aria-hidden="true" />
                 {{ file.filename }}
               </span>
               <span v-if="isImageFilename(file.filename)" class="kb-pill-tag tag-vision">视觉解析</span>
@@ -301,7 +302,7 @@
                 :class="{ active: kbView === 'doc' }"
                 @click="kbView = 'doc'"
               >
-                📑 双列切片视图
+                <Columns2 :size="13" aria-hidden="true" /> 双列切片视图
               </button>
               <button
                 type="button"
@@ -309,7 +310,7 @@
                 :class="{ active: kbView === 'vision' }"
                 @click="kbView = 'vision'"
               >
-                🖼️ 图片视觉解析对照
+                <ImageIcon :size="13" aria-hidden="true" /> 图片视觉解析对照
               </button>
             </div>
             <button
@@ -369,7 +370,7 @@
               <!-- 左：原始入库图片真实预览 -->
               <div class="kb-vision-card">
                 <div class="kb-vision-header">
-                  <span class="kb-vision-title">🖼️ 原始入库图片 ({{ selectedFile.filename }})</span>
+                  <span class="kb-vision-title"><ImageIcon :size="14" aria-hidden="true" /> 原始入库图片 ({{ selectedFile.filename }})</span>
                   <span class="kb-vision-meta font-mono">{{ formatFileSize(selectedFile.size) }} · {{ selectedFile.mimeType || 'Image' }}</span>
                 </div>
                 <div class="kb-vision-preview">
@@ -378,7 +379,7 @@
                     <span>原图加载中...</span>
                   </div>
                   <div v-else-if="rawImageError" class="kb-vision-state kb-vision-error">
-                    <span>⚠️ {{ rawImageError }}</span>
+                    <span><TriangleAlert :size="16" aria-hidden="true" /> {{ rawImageError }}</span>
                   </div>
                   <img
                     v-else-if="rawImageUrl"
@@ -396,7 +397,7 @@
               <div class="kb-vision-card">
                 <div class="kb-vision-header">
                   <span class="kb-vision-title is-accent">
-                    ✨ 视觉模型 ({{ fileDetail?.visionInfo?.model || '未知模型' }}) 识别结果
+                    <Sparkles :size="14" aria-hidden="true" /> 视觉模型 ({{ fileDetail?.visionInfo?.model || '未知模型' }}) 识别结果
                   </span>
                   <div class="kb-vision-header-actions">
                     <button
@@ -439,7 +440,7 @@
       <aside class="kb-panel kb-search-panel">
         <div class="kb-panel-header kb-debugger-header">
           <div class="kb-debugger-title">
-            <strong>🔍 检索链路调试 (Retrieval Test)</strong>
+            <strong><Search :size="14" aria-hidden="true" /> 检索链路调试 (Retrieval Test)</strong>
             <span class="kb-pill-tag tag-hybrid font-mono">Hybrid Search</span>
           </div>
         </div>
@@ -495,7 +496,7 @@
           >
             <header class="kb-result-card-header font-mono">
               <span class="kb-result-rank" :class="{ 'rank-top': index === 0 }">
-                {{ index === 0 ? '🏆 #1' : ('#' + (index + 1)) }} {{ result.filename }}
+                #{{ index + 1 }} {{ result.filename }}
               </span>
               <span class="kb-score-badge font-bold" :class="{ 'score-high': result.score >= 0.85 }">
                 {{ formatScore(result.score) }}
@@ -529,7 +530,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { apiFetch } from '../services/api'
-import { RefreshCw, Search, Upload, X } from 'lucide-vue-next'
+import { Columns2, FileText, Image as ImageIcon, RefreshCw, Search, Sparkles, TriangleAlert, Upload, X } from 'lucide-vue-next'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import RagEvalPanel from './RagEvalPanel.vue'
@@ -764,14 +765,6 @@ function isPhasePassed(currentPhase?: string, checkPhase?: string): boolean {
   const checkIdx = PHASES_ORDER.indexOf(checkPhase)
   if (currIdx === -1 || checkIdx === -1) return false
   return currIdx >= checkIdx
-}
-
-function getFileIcon(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() || ''
-  if (['md', 'markdown'].includes(ext)) return '📘'
-  if (IMAGE_EXTENSIONS.has(ext)) return '🖼️'
-  if (ext === 'pdf') return '📕'
-  return '📄'
 }
 
 function isImageFilename(filename: string): boolean {
@@ -1969,6 +1962,9 @@ onMounted(loadKnowledgeOverview)
 }
 
 .kb-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: none;
   background: transparent;
   padding: 4px 10px;
@@ -2155,6 +2151,9 @@ onMounted(loadKnowledgeOverview)
 }
 
 .kb-vision-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
 }
@@ -2170,6 +2169,9 @@ onMounted(loadKnowledgeOverview)
 }
 
 .kb-btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: none;
   background: transparent;
   padding: 0;
@@ -2271,6 +2273,9 @@ onMounted(loadKnowledgeOverview)
 }
 
 .kb-debugger-title strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   color: var(--text-primary);
 }

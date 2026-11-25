@@ -138,7 +138,7 @@
             title="执行全链路端到端评测：检索召回 + 模型回答生成 + 事实蕴含幻觉检测 + 契约合规检查"
           >
             <Zap :size="14" aria-hidden="true" />
-            {{ isRunning ? '端到端评测中...' : '🚀 执行端到端评测' }}
+            {{ isRunning ? '端到端评测中...' : '执行端到端评测' }}
           </button>
           <button
             type="button"
@@ -509,10 +509,10 @@ const knowledgeFiles = ref<StoredKnowledgeFile[]>([])
 const selectedSourceFileId = ref('')
 
 const sourceFileOptions = computed<UiSelectOption[]>(() => [
-  { value: '', label: '📚 全部文档 (全库多样性采样)' },
+  { value: '', label: '全部文档 (全库多样性采样)' },
   ...knowledgeFiles.value.map(file => ({
     value: file.id,
-    label: `📄 ${file.filename}`,
+    label: file.filename,
     subtext: `${file.chunkCount}切片`,
   })),
 ])

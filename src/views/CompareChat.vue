@@ -2342,6 +2342,16 @@ textarea:disabled {
   border-radius: var(--radius-sm);
 }
 
+@media (max-width: 1380px) and (min-width: 1181px) {
+  .compare-main {
+    grid-template-columns: 232px minmax(0, 1fr) 280px;
+  }
+
+  .compare-main.history-collapsed {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+}
+
 @media (max-width: 1180px) {
   .compare-shell { overflow: hidden; }
 

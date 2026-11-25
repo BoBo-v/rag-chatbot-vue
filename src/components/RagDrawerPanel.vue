@@ -452,8 +452,8 @@ function handleCopyPrompt() {
     display: block;
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-overlay, 100) - 1);
-    background: rgba(15, 23, 42, 0.45);
+    z-index: calc(var(--z-overlay, 80) - 1);
+    background: var(--bg-overlay);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
   }
@@ -461,7 +461,7 @@ function handleCopyPrompt() {
 
 /* ── 抽屉整体容器 ── */
 .rag-drawer-pane {
-  width: 500px;
+  width: clamp(340px, 28vw, 460px);
   height: 100%;
   background: var(--bg-surface);
   border-left: 1px solid var(--border-subtle);
@@ -479,9 +479,25 @@ function handleCopyPrompt() {
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(100vw, 500px);
-    z-index: var(--z-overlay, 100);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.16);
+    width: min(100vw, 460px);
+    z-index: var(--z-overlay, 80);
+    box-shadow: var(--shadow-lg);
+  }
+}
+
+@media (max-width: 767px) {
+  .rag-drawer-backdrop,
+  .rag-drawer-pane {
+    bottom: calc(62px + env(safe-area-inset-bottom));
+  }
+
+  .rag-drawer-pane {
+    width: 100vw;
+  }
+
+  .drawer-close-btn {
+    width: 36px;
+    height: 36px;
   }
 }
 

@@ -3796,6 +3796,18 @@ textarea:disabled {
 }
 
 /* ─── 响应式断点 ───────────────────────────────── */
+@media (max-width: 1360px) and (min-width: 1025px) {
+  .agent-main {
+    grid-template-columns: 216px minmax(0, 1fr) 340px;
+  }
+  .agent-main.is-history-collapsed {
+    grid-template-columns: 0px minmax(0, 1fr) 340px;
+  }
+  .agent-main.is-activity-collapsed {
+    grid-template-columns: 216px minmax(0, 1fr) 0px;
+  }
+}
+
 @media (max-width: 1024px) {
   .agent-toolbar {
     flex-wrap: wrap;
@@ -3862,8 +3874,8 @@ textarea:disabled {
   .agent-drawer-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 85;
-    background: rgba(0, 0, 0, 0.45);
+    z-index: calc(var(--z-overlay, 80) - 1);
+    background: var(--bg-overlay);
     backdrop-filter: blur(4px);
   }
 
@@ -3950,6 +3962,19 @@ textarea:disabled {
 
   .agent-empty-suggestions {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .agent-history,
+  .agent-activity,
+  .agent-drawer-backdrop {
+    bottom: calc(62px + env(safe-area-inset-bottom));
+  }
+
+  .agent-history,
+  .agent-activity {
+    z-index: var(--z-overlay, 80);
   }
 }
 

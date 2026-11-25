@@ -1240,7 +1240,7 @@ function toggleScenario() {
 
 const escalatedMsgIds = ref<Set<string>>(new Set())
 const confirmedMsgIds = ref<Set<string>>(new Set())
-const isRagDrawerOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true)
+const isRagDrawerOpen = ref(typeof window !== 'undefined' ? window.innerWidth >= 1440 : true)
 const activeRagMessageId = ref<string | null>(null)
 
 const activeRagMessage = computed(() => {

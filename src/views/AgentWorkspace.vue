@@ -169,7 +169,7 @@
             v-for="session in sessions"
             :key="session.id"
             class="agent-history-item"
-            :class="{ active: activeSessionId === session.id }"
+            :class="{ active: activeSessionId === session.id, loading: switchingSessionId === session.id }"
           >
             <button
               type="button"
@@ -180,7 +180,16 @@
               <strong>{{ session.title }}</strong>
               <span>{{ formatAgentSessionMeta(session) }}</span>
             </button>
+            <span
+              v-if="switchingSessionId === session.id"
+              class="agent-history-item-spinner"
+              title="正在加载会话"
+              aria-label="正在加载会话"
+            >
+              <LoaderCircle :size="13" class="spinning" aria-hidden="true" />
+            </span>
             <button
+              v-else
               type="button"
               class="agent-history-delete"
               title="删除会话"
@@ -1031,8 +1040,10 @@ const messages = ref<WorkspaceMessage[]>([])
 const sessions = ref<AgentSessionListItem[]>([])
 const activeSessionId = ref<string | null>(null)
 const historyLoading = ref(false)
+const switchingSessionId = ref<string | null>(null)
 const historyError = ref('')
 const messageFeed = ref<HTMLElement | null>(null)
+let sessionSwitchSeq = 0
 
 const AGENT_NEW_DRAFT_STORAGE_KEY = 'ai_chat_agent_new_draft_v1'
 const AGENT_NEW_DRAFT_KEY = '__new__'
@@ -1352,6 +1363,7 @@ const canSubmit = computed(() => Boolean(
   && isSelectedProfileAvailable.value
   && !providersLoading.value
   && !historyLoading.value
+  && switchingSessionId.value === null
   && !workbookUploading.value
   && (!isExcelProfile.value || attachedWorkbook.value)
 ))
@@ -2029,6 +2041,8 @@ function resetWorkspaceState(): void {
 
 function startNewAgentSession(): void {
   if (agent.isRunning.value) return
+  ++sessionSwitchSeq
+  switchingSessionId.value = null
   if (activeSessionId.value !== null) {
     saveAgentDraft(activeSessionId.value)
   }
@@ -2039,6 +2053,8 @@ function startNewAgentSession(): void {
 
 function clearWorkspace(): void {
   if (agent.isRunning.value) return
+  ++sessionSwitchSeq
+  switchingSessionId.value = null
   saveAgentDraft(activeSessionId.value, '')
   resetWorkspaceState()
   restoreAgentDraft(null)
@@ -2050,31 +2066,50 @@ async function restoreAgentHistory(): Promise<void> {
   historyError.value = ''
   try {
     sessions.value = await listAgentSessions()
-    const latestSession = sessions.value[0]
-    if (latestSession) {
-      await openAgentSession(latestSession.id, { saveCurrentDraft: false })
-    } else {
-      restoreAgentDraft(null)
-    }
   } catch (error) {
     historyError.value = '无法读取本地会话记录'
     console.warn('[agent] 读取会话记录失败', error)
+    return
   } finally {
     historyLoading.value = false
+  }
+
+  const latestSession = sessions.value[0]
+  if (latestSession) {
+    switchingSessionId.value = latestSession.id
+    try {
+      await openAgentSession(latestSession.id, { saveCurrentDraft: false })
+    } catch (error) {
+      console.warn('[agent] 恢复最近会话失败', error)
+      showToast('恢复最近会话失败', 'error', 2500)
+    } finally {
+      if (switchingSessionId.value === latestSession.id) {
+        switchingSessionId.value = null
+      }
+    }
+  } else {
+    restoreAgentDraft(null)
   }
 }
 
 async function selectAgentSession(sessionId: string): Promise<void> {
-  if (agent.isRunning.value || sessionId === activeSessionId.value) return
-  historyLoading.value = true
-  historyError.value = ''
+  if (
+    agent.isRunning.value
+    || sessionId === activeSessionId.value
+    || sessionId === switchingSessionId.value
+  ) {
+    return
+  }
+  switchingSessionId.value = sessionId
   try {
     await openAgentSession(sessionId)
   } catch (error) {
-    historyError.value = '无法加载所选会话'
+    showToast('无法加载所选会话', 'error', 2500)
     console.warn('[agent] 加载会话失败', error)
   } finally {
-    historyLoading.value = false
+    if (switchingSessionId.value === sessionId) {
+      switchingSessionId.value = null
+    }
   }
 }
 
@@ -2082,7 +2117,9 @@ async function openAgentSession(
   sessionId: string,
   options: { saveCurrentDraft?: boolean } = {},
 ): Promise<void> {
+  const currentSwitchSeq = ++sessionSwitchSeq
   const session = await loadAgentSession(sessionId)
+  if (currentSwitchSeq !== sessionSwitchSeq) return
   if (!session) {
     await refreshAgentSessionList()
     return
@@ -2112,9 +2149,20 @@ async function openAgentSession(
   lastRequest.value = null
   restoreAgentDraft(session.id)
   agent.reset()
-  await applyAgentSessionRuntime(session)
+  selectedProfile.value = session.agentProfile || 'agent-v1'
+  attachedWorkbook.value = null
+  auxiliaryWorkbooks.value = []
+  const modelKey = `${session.provider}:${session.model}`
+  if (modelOptions.value.some(option => option.key === modelKey)) {
+    selectedModelKey.value = modelKey
+    pendingModelKey.value = ''
+  } else {
+    pendingModelKey.value = modelKey
+  }
   if (isNarrowScreen.value) historyCollapsed.value = true
   scrollToLatest()
+
+  await applyAgentSessionWorkbookRuntime(session, currentSwitchSeq)
 }
 
 async function removeAgentSession(session: AgentSessionListItem): Promise<void> {
@@ -2133,10 +2181,19 @@ async function removeAgentSession(session: AgentSessionListItem): Promise<void> 
     const deletingActiveSession = activeSessionId.value === session.id
     await refreshAgentSessionList()
     if (deletingActiveSession) {
+      ++sessionSwitchSeq
+      switchingSessionId.value = null
       resetWorkspaceState()
       const nextSession = sessions.value[0]
       if (nextSession) {
-        await openAgentSession(nextSession.id, { saveCurrentDraft: false })
+        switchingSessionId.value = nextSession.id
+        try {
+          await openAgentSession(nextSession.id, { saveCurrentDraft: false })
+        } finally {
+          if (switchingSessionId.value === nextSession.id) {
+            switchingSessionId.value = null
+          }
+        }
       } else {
         restoreAgentDraft(null)
       }
@@ -2191,45 +2248,76 @@ async function refreshAgentSessionList(): Promise<void> {
   historyError.value = ''
 }
 
-async function applyAgentSessionRuntime(session: AgentSessionListItem): Promise<void> {
-  selectedProfile.value = session.agentProfile || 'agent-v1'
-  if (session.workbookId) {
+async function applyAgentSessionWorkbookRuntime(
+  session: AgentSessionListItem,
+  switchSeq: number,
+): Promise<void> {
+  const auxSources = (session.auxiliaryWorkbooks ?? []).slice(0, 3)
+  if (!session.workbookId && auxSources.length === 0) return
+
+  const primaryPromise = session.workbookId
+    ? (async () => {
+        const revision = session.workbookRevision || 1
+        try {
+          const meta = await fetchExcelWorkbookMeta(session.workbookId!, accessKey.value, undefined, revision)
+          return {
+            ok: true as const,
+            workbook: {
+              workbookId: session.workbookId!,
+              fileName: session.workbookName || meta.fileName,
+              revision,
+            },
+          }
+        } catch {
+          return { ok: false as const }
+        }
+      })()
+    : Promise.resolve(null)
+
+  const auxPromises = auxSources.map(async (source) => {
     try {
-      const revision = session.workbookRevision || 1
-      const meta = await fetchExcelWorkbookMeta(session.workbookId, accessKey.value, undefined, revision)
-      attachedWorkbook.value = {
-        workbookId: session.workbookId,
-        fileName: session.workbookName || meta.fileName,
-        revision,
+      const meta = await fetchExcelWorkbookMeta(source.workbookId, accessKey.value, undefined, source.revision)
+      return {
+        ok: true as const,
+        workbook: {
+          workbookId: source.workbookId,
+          fileName: source.fileName || meta.fileName,
+          revision: source.revision,
+        },
       }
     } catch {
+      return {
+        ok: false as const,
+        label: source.fileName || source.workbookId,
+      }
+    }
+  })
+
+  const [primaryResult, auxResults] = await Promise.all([
+    primaryPromise,
+    Promise.all(auxPromises),
+  ])
+
+  if (switchSeq !== sessionSwitchSeq || activeSessionId.value !== session.id) return
+
+  if (primaryResult) {
+    if (primaryResult.ok) {
+      attachedWorkbook.value = primaryResult.workbook
+    } else {
       attachedWorkbook.value = null
       showToast('原目标工作簿已失效或无权访问，请重新上传。', 'warning', 4000)
     }
-  } else {
-    attachedWorkbook.value = null
   }
-  auxiliaryWorkbooks.value = []
-  for (const source of session.auxiliaryWorkbooks ?? []) {
-    if (auxiliaryWorkbooks.value.length >= 3) break
-    try {
-      const meta = await fetchExcelWorkbookMeta(source.workbookId, accessKey.value, undefined, source.revision)
-      auxiliaryWorkbooks.value.push({
-        workbookId: source.workbookId,
-        fileName: source.fileName || meta.fileName,
-        revision: source.revision,
-      })
-    } catch {
-      showToast(`只读源 ${source.fileName || source.workbookId} 已失效，已从会话绑定中移除。`, 'warning', 3500)
+
+  const nextAux: AttachedWorkbookState[] = []
+  for (const result of auxResults) {
+    if (result.ok) {
+      nextAux.push(result.workbook)
+    } else {
+      showToast(`只读源 ${result.label} 已失效，已从会话绑定中移除。`, 'warning', 3500)
     }
   }
-  const modelKey = `${session.provider}:${session.model}`
-  if (modelOptions.value.some(option => option.key === modelKey)) {
-    selectedModelKey.value = modelKey
-    pendingModelKey.value = ''
-  } else {
-    pendingModelKey.value = modelKey
-  }
+  auxiliaryWorkbooks.value = nextAux
 }
 
 function toAgentSessionRuntime(request: AgentRunRequest): AgentSessionRuntime {
@@ -2956,6 +3044,14 @@ textarea:disabled {
 .agent-history-delete:hover:not(:disabled) {
   color: var(--danger);
   background: var(--danger-bg);
+}
+
+.agent-history-item-spinner {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
 }
 
 .agent-history-state {

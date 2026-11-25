@@ -243,7 +243,6 @@
               <UserRound v-else :size="16" />
             </div>
             <div class="agent-message-content">
-              <span class="agent-message-role">{{ message.role === 'assistant' ? 'Agent' : '你' }}</span>
               <div
                 v-if="message.role === 'assistant' && message.execution"
                 class="agent-msg-execution-bar"
@@ -433,7 +432,6 @@
               <LoaderCircle :size="16" class="spinning" />
             </div>
             <div class="agent-message-content">
-              <span class="agent-message-role">Agent</span>
               <div class="agent-live-bubble">
                 <span class="agent-pulse-dot" aria-hidden="true"></span>
                 <p>{{ activeStatusText }}</p>
@@ -3198,37 +3196,32 @@ textarea:disabled {
 
 .agent-message.is-user .agent-message-avatar {
   border: none;
-  background: linear-gradient(135deg, var(--accent-deep), var(--accent));
+  background: #7c3aed;
   color: #fff;
-  box-shadow: 0 2px 10px var(--bubble-user-shadow);
+  box-shadow: 0 2px 10px rgba(124, 58, 237, 0.24);
 }
 
 .agent-message-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
   max-width: min(88%, 840px);
 }
 
-.agent-message-role {
-  display: block;
-  margin: 0 0 4px 2px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.agent-message.is-user .agent-message-role {
-  text-align: right;
-  margin-right: 2px;
+.agent-message.is-user .agent-message-content {
+  align-items: flex-end;
 }
 
 /* 用户气泡 */
 .agent-user-bubble {
   margin: 0;
   padding: 12px 18px;
-  border-radius: 18px 18px 4px 18px;
+  border-radius: 14px 4px 14px 14px;
   color: #fff;
-  background: linear-gradient(135deg, var(--accent-deep, #7c3aed), var(--accent, #6366f1));
-  box-shadow: 0 4px 18px var(--bubble-user-shadow, rgba(99, 102, 241, 0.25));
+  background: #7c3aed;
+  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.22);
+  max-width: 100%;
   font-size: 15px;
   line-height: 1.6;
   overflow-wrap: break-word;
@@ -3236,36 +3229,54 @@ textarea:disabled {
 }
 
 /* 助手 Markdown 气泡 */
-/* ─── 消息中 Execution 回溯入口条 ──────────────── */
+/* ─── 消息中 Execution 回溯状态胶囊 ──────────────── */
 .agent-msg-execution-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
   margin-bottom: 8px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 11.5px;
-  background: var(--bg-surface-2);
-  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.2;
+  background: rgba(148, 163, 184, 0.14);
+  border: none;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
   user-select: none;
 }
 
+:global([data-theme="light"]) .agent-msg-execution-bar {
+  background: #ebf0f7;
+}
+
 .agent-msg-execution-bar:hover {
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.06));
-  border-color: var(--primary-light, #3b82f6);
+  background: rgba(59, 130, 246, 0.16);
+}
+
+:global([data-theme="light"]) .agent-msg-execution-bar:hover {
+  background: #e1e9f5;
 }
 
 .agent-msg-execution-bar.is-selected {
-  background: rgba(59, 130, 246, 0.08);
-  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.22);
+}
+
+:global([data-theme="light"]) .agent-msg-execution-bar.is-selected {
+  background: #dce7f7;
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.22);
 }
 
 .execution-bar-info {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   color: var(--text-secondary);
 }
 
@@ -3276,13 +3287,17 @@ textarea:disabled {
 
 .execution-bar-text {
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .execution-bar-action {
   display: flex;
   align-items: center;
-  gap: 3px;
-  color: var(--text-tertiary);
+  gap: 2px;
+  flex-shrink: 0;
+  color: var(--text-tertiary, var(--text-muted));
   font-size: 11px;
 }
 
@@ -3315,10 +3330,11 @@ textarea:disabled {
 }
 
 .agent-markdown-bubble {
+  width: 100%;
   margin: 0;
   padding: 18px 22px;
   border: 1px solid var(--bubble-ai-border, var(--border-subtle));
-  border-radius: 16px 16px 16px 4px;
+  border-radius: 14px;
   color: var(--text-primary);
   background: var(--bubble-ai-bg, var(--bg-surface));
   backdrop-filter: blur(14px);
@@ -3354,20 +3370,24 @@ textarea:disabled {
 
 /* 消息底部快捷操作栏 */
 .agent-msg-actions {
+  width: 100%;
   display: flex;
   justify-content: flex-end;
   gap: 4px;
-  margin-top: 6px;
-  padding-right: 2px;
-  opacity: 0.65;
+  margin-top: 4px;
+  padding-right: 0;
+  opacity: 0.45;
   transition: opacity var(--motion-fast) ease;
 }
 
 .agent-msg-actions.is-user {
+  width: auto;
+  align-self: flex-end;
   justify-content: flex-end;
 }
 
-.agent-message:hover .agent-msg-actions {
+.agent-message:hover .agent-msg-actions,
+.agent-msg-actions:focus-within {
   opacity: 1;
 }
 

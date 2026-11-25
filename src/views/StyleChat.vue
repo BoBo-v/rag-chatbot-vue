@@ -1672,12 +1672,15 @@ function autoResize() {
   el.style.height = Math.min(el.scrollHeight, 200) + 'px'
 }
 
-// 发送后重置高度
+// 内容变更时同步输入框高度（清空恢复为 auto，切回多行草稿时自动撑开）
 watch(inputValue, (val) => {
+  const el = textareaRef.value
+  if (!el) return
   if (!val) {
-    const el = textareaRef.value
-    if (el) el.style.height = 'auto'
+    el.style.height = 'auto'
+    return
   }
+  void nextTick(() => autoResize())
 })
 
 </script>

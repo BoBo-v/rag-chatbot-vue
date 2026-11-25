@@ -3,7 +3,7 @@
     <header class="agent-toolbar">
       <div class="agent-heading">
         <div class="agent-title-row">
-          <h1>排障 Agent 工作台</h1>
+          <h1>Agent工作台</h1>
           <span class="agent-status" :class="`is-${agent.status.value}`">
             <span class="agent-status-dot" aria-hidden="true"></span>
             {{ statusLabel }}
@@ -134,7 +134,7 @@
               title="新建 Agent 会话"
               aria-label="新建 Agent 会话"
               :disabled="agent.isRunning.value"
-              @click="clearWorkspace"
+              @click="startNewAgentSession"
             >
               <Plus :size="17" aria-hidden="true" />
             </button>
@@ -1033,6 +1033,67 @@ const activeSessionId = ref<string | null>(null)
 const historyLoading = ref(false)
 const historyError = ref('')
 const messageFeed = ref<HTMLElement | null>(null)
+
+const AGENT_NEW_DRAFT_STORAGE_KEY = 'ai_chat_agent_new_draft_v1'
+const AGENT_NEW_DRAFT_KEY = '__new__'
+const agentDrafts = new Map<string, string>()
+let isSwitchingAgentSession = false
+
+function getAgentDraftKey(sessionId: string | null): string {
+  return sessionId ?? AGENT_NEW_DRAFT_KEY
+}
+
+function readPersistedAgentNewDraft(): string {
+  try {
+    return localStorage.getItem(AGENT_NEW_DRAFT_STORAGE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writePersistedAgentNewDraft(text: string): void {
+  try {
+    if (text) {
+      localStorage.setItem(AGENT_NEW_DRAFT_STORAGE_KEY, text)
+    } else {
+      localStorage.removeItem(AGENT_NEW_DRAFT_STORAGE_KEY)
+    }
+  } catch {
+    // 忽略隐私模式或存储配额导致的写入失败
+  }
+}
+
+const initialAgentNewDraft = readPersistedAgentNewDraft()
+if (initialAgentNewDraft) {
+  agentDrafts.set(AGENT_NEW_DRAFT_KEY, initialAgentNewDraft)
+}
+
+function saveAgentDraft(sessionId: string | null, value = prompt.value): void {
+  const key = getAgentDraftKey(sessionId)
+  if (value) {
+    agentDrafts.set(key, value)
+  } else {
+    agentDrafts.delete(key)
+  }
+  if (sessionId === null) {
+    writePersistedAgentNewDraft(value)
+  }
+}
+
+function restoreAgentDraft(sessionId: string | null): void {
+  isSwitchingAgentSession = true
+  try {
+    prompt.value = agentDrafts.get(getAgentDraftKey(sessionId))
+      ?? (sessionId === null ? readPersistedAgentNewDraft() : '')
+  } finally {
+    isSwitchingAgentSession = false
+  }
+}
+
+watch(prompt, (val) => {
+  if (isSwitchingAgentSession || activeSessionId.value !== null) return
+  saveAgentDraft(null, val)
+})
 const lastRequest = ref<AgentRunRequest | null>(null)
 const pendingModelKey = ref('')
 const promptTextareaRef = ref<HTMLTextAreaElement | null>(null)
@@ -1750,7 +1811,15 @@ async function submitTask(eventOrCustomTask?: SubmitEvent | string): Promise<voi
     createdAt: Date.now(),
   }
   messages.value.push(userMessage)
-  prompt.value = ''
+  if (typeof eventOrCustomTask !== 'string') {
+    saveAgentDraft(activeSessionId.value, '')
+  }
+  isSwitchingAgentSession = true
+  try {
+    prompt.value = ''
+  } finally {
+    isSwitchingAgentSession = false
+  }
   await persistAgentUserMessage(request, userMessage)
   const requestWithSession: AgentRunRequest = {
     ...request,
@@ -1944,13 +2013,11 @@ async function executeRequest(request: AgentRunRequest): Promise<void> {
   }
 }
 
-function clearWorkspace(): void {
-  if (agent.isRunning.value) return
+function resetWorkspaceState(): void {
   activeSessionId.value = null
   messages.value = []
   selectedExecutionMessageId.value = null
   lastRequest.value = null
-  prompt.value = ''
   selectedProfile.value = 'agent-v1'
   attachedWorkbook.value = null
   auxiliaryWorkbooks.value = []
@@ -1958,6 +2025,23 @@ function clearWorkspace(): void {
   previousProfileBeforeBind.value = null
   agent.reset()
   clearSnapshots()
+}
+
+function startNewAgentSession(): void {
+  if (agent.isRunning.value) return
+  if (activeSessionId.value !== null) {
+    saveAgentDraft(activeSessionId.value)
+  }
+  resetWorkspaceState()
+  restoreAgentDraft(null)
+  if (isNarrowScreen.value) historyCollapsed.value = true
+}
+
+function clearWorkspace(): void {
+  if (agent.isRunning.value) return
+  saveAgentDraft(activeSessionId.value, '')
+  resetWorkspaceState()
+  restoreAgentDraft(null)
   if (isNarrowScreen.value) historyCollapsed.value = true
 }
 
@@ -1967,7 +2051,11 @@ async function restoreAgentHistory(): Promise<void> {
   try {
     sessions.value = await listAgentSessions()
     const latestSession = sessions.value[0]
-    if (latestSession) await openAgentSession(latestSession.id)
+    if (latestSession) {
+      await openAgentSession(latestSession.id, { saveCurrentDraft: false })
+    } else {
+      restoreAgentDraft(null)
+    }
   } catch (error) {
     historyError.value = '无法读取本地会话记录'
     console.warn('[agent] 读取会话记录失败', error)
@@ -1990,13 +2078,19 @@ async function selectAgentSession(sessionId: string): Promise<void> {
   }
 }
 
-async function openAgentSession(sessionId: string): Promise<void> {
+async function openAgentSession(
+  sessionId: string,
+  options: { saveCurrentDraft?: boolean } = {},
+): Promise<void> {
   const session = await loadAgentSession(sessionId)
   if (!session) {
     await refreshAgentSessionList()
     return
   }
 
+  if (options.saveCurrentDraft !== false) {
+    saveAgentDraft(activeSessionId.value)
+  }
   clearSnapshots()
   activeSessionId.value = session.id
   messages.value = session.messages.map(message => ({
@@ -2016,7 +2110,7 @@ async function openAgentSession(sessionId: string): Promise<void> {
   const lastExecMsg = [...messages.value].reverse().find(m => m.role === 'assistant' && m.execution)
   selectedExecutionMessageId.value = lastExecMsg?.id ?? null
   lastRequest.value = null
-  prompt.value = ''
+  restoreAgentDraft(session.id)
   agent.reset()
   await applyAgentSessionRuntime(session)
   if (isNarrowScreen.value) historyCollapsed.value = true
@@ -2035,12 +2129,17 @@ async function removeAgentSession(session: AgentSessionListItem): Promise<void> 
 
   try {
     await deleteAgentSession(session.id)
+    agentDrafts.delete(session.id)
     const deletingActiveSession = activeSessionId.value === session.id
     await refreshAgentSessionList()
     if (deletingActiveSession) {
-      clearWorkspace()
+      resetWorkspaceState()
       const nextSession = sessions.value[0]
-      if (nextSession) await openAgentSession(nextSession.id)
+      if (nextSession) {
+        await openAgentSession(nextSession.id, { saveCurrentDraft: false })
+      } else {
+        restoreAgentDraft(null)
+      }
     }
   } catch (error) {
     console.warn('[agent] 删除会话失败', error)

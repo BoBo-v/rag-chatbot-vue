@@ -23,7 +23,7 @@ import { useAttachments } from './useAttachments'
 import { useChatScroll } from './useChatScroll'
 import { useTypewriterStream } from './useTypewriterStream'
 import { useConfirm } from './useConfirm'
-import type { Message, StreamController } from "../types/chat.ts"
+import type { FileAttachment, ImageAttachment, Message, StreamController } from "../types/chat.ts"
 import type { ModelRuntimeConfig } from '../types/model'
 
 /**
@@ -113,9 +113,97 @@ export function useChatView() {
     let resumeCheckTimer: ReturnType<typeof setTimeout> | null = null
     let switchSeq = 0
 
+    const NEW_CHAT_DRAFT_STORAGE_KEY = 'ai_chat_new_conversation_draft_v1'
+    const NEW_DRAFT_KEY = '__new__'
+
+    interface ConversationDraft {
+        text: string
+        images: ImageAttachment[]
+        files: FileAttachment[]
+    }
+
+    function getDraftKey(convId: number | null): string | number {
+        return convId === null ? NEW_DRAFT_KEY : convId
+    }
+
+    function readPersistedNewDraftText(): string {
+        try {
+            return localStorage.getItem(NEW_CHAT_DRAFT_STORAGE_KEY) ?? ''
+        } catch {
+            return ''
+        }
+    }
+
+    function writePersistedNewDraftText(text: string): void {
+        try {
+            if (text) {
+                localStorage.setItem(NEW_CHAT_DRAFT_STORAGE_KEY, text)
+            } else {
+                localStorage.removeItem(NEW_CHAT_DRAFT_STORAGE_KEY)
+            }
+        } catch {
+            // 忽略隐私模式或存储配额导致的写入失败
+        }
+    }
+
+    const conversationDrafts = new Map<string | number, ConversationDraft>()
+    const initialNewDraftText = readPersistedNewDraftText()
+    if (initialNewDraftText) {
+        conversationDrafts.set(NEW_DRAFT_KEY, {
+            text: initialNewDraftText,
+            images: [],
+            files: [],
+        })
+    }
+
+    let isSwitchingDraft = false
+    let isInitializingLatestConversation = false
+    let deletingDraftConvId: number | null = null
+
+    function saveDraft(convId: number | null): void {
+        const key = getDraftKey(convId)
+        const text = inputValue.value
+        const images = [...pendingImages.value]
+        const files = [...pendingFiles.value]
+        if (!text && images.length === 0 && files.length === 0) {
+            conversationDrafts.delete(key)
+        } else {
+            conversationDrafts.set(key, { text, images, files })
+        }
+        if (convId === null) {
+            writePersistedNewDraftText(text)
+        }
+    }
+
+    function restoreDraft(convId: number | null): void {
+        isSwitchingDraft = true
+        try {
+            const draft = conversationDrafts.get(getDraftKey(convId))
+            inputValue.value = draft?.text ?? (convId === null ? readPersistedNewDraftText() : '')
+            pendingImages.value = draft ? [...draft.images] : []
+            pendingFiles.value = draft ? [...draft.files] : []
+        } finally {
+            isSwitchingDraft = false
+        }
+    }
+
+    function clearDraft(convId: number | null): void {
+        conversationDrafts.delete(getDraftKey(convId))
+        if (convId === null) {
+            writePersistedNewDraftText('')
+        }
+    }
+
+    watch(inputValue, () => {
+        if (isSwitchingDraft || suppressConvWatch) return
+        if (currentId.value === null) {
+            saveDraft(null)
+        }
+    }, { flush: 'sync' })
+
     // ── 会话切换 ─────────────────────────────────────────────
 
-    watch(currentId, async (newId) => {
+    watch(currentId, async (newId, oldId) => {
         const currentSeq = ++switchSeq
         // currentId is the single source of truth for conversation switching.
         // When it changes, load that conversation's messages into the chat window.
@@ -123,6 +211,15 @@ export function useChatView() {
             suppressConvWatch = false
             return
         }
+        if (isInitializingLatestConversation) {
+            isInitializingLatestConversation = false
+        } else if (oldId !== undefined && oldId !== deletingDraftConvId) {
+            saveDraft(oldId)
+        }
+        if (deletingDraftConvId === oldId) {
+            deletingDraftConvId = null
+        }
+        restoreDraft(newId)
         if (newId !== null) {
             await loadForConversation(newId)
         } else {
@@ -197,6 +294,10 @@ export function useChatView() {
         })
         if (!confirmed) return
 
+        if (id === currentId.value) {
+            deletingDraftConvId = id
+        }
+        clearDraft(id)
         unmarkConversationGenerating(id)
         await deleteConversation(id)
         // Search index data is derived data. If cleanup fails, chat deletion should still succeed.
@@ -430,8 +531,14 @@ export function useChatView() {
 
         const runtimeSnapshot = freezeRuntime(createRuntimeFromSettings(settings, catalog))
 
-        inputValue.value = ''
-        clearAttachments()
+        clearDraft(currentId.value)
+        isSwitchingDraft = true
+        try {
+            inputValue.value = ''
+            clearAttachments()
+        } finally {
+            isSwitchingDraft = false
+        }
 
         if (images?.length && settings.provider === 'ollama') {
             const model = settings.ollama.model.toLowerCase()
@@ -1177,6 +1284,7 @@ export function useChatView() {
         }
         if (conversations.value.length > 0 && currentId.value === null) {
             const latestId = conversations.value[0].id!
+            isInitializingLatestConversation = true
             selectConversation(latestId)
             // 刷新页面后 currentId 是内存态，watch 的触发时序不应承担首次恢复消息的职责。
             await loadForConversation(latestId)
@@ -1188,6 +1296,8 @@ export function useChatView() {
             await nextTick()
             resetAfterConversationChange()
             void resumePendingGeneration(currentId.value)
+        } else {
+            restoreDraft(null)
         }
     })
 

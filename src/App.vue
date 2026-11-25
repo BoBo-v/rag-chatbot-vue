@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Bot,
   CircleAlert,
@@ -14,24 +14,26 @@ import {
   User,
 } from 'lucide-vue-next'
 import StyleChat from './views/StyleChat.vue'
-import CompareChat from './views/CompareChat.vue'
-import KnowledgeBase from './views/KnowledgeBase.vue'
-import AgentWorkspace from './views/AgentWorkspace.vue'
-import ShowcaseView from './views/ShowcaseView.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import LoginModal from './components/LoginModal.vue'
 import ChangePasswordModal from './components/ChangePasswordModal.vue'
 import WebPreviewModal from './components/WebPreviewModal.vue'
-import DemoWorkspace from './demo/components/DemoWorkspace.vue'
 import { settings, type ThemeType } from './stores/settings'
 import { useAuthStore } from './stores/auth'
 import { useConversations } from './stores/conversations'
 import { useToast } from './composables/useToast'
 
+const CompareChat = defineAsyncComponent(() => import('./views/CompareChat.vue'))
+const KnowledgeBase = defineAsyncComponent(() => import('./views/KnowledgeBase.vue'))
+const AgentWorkspace = defineAsyncComponent(() => import('./views/AgentWorkspace.vue'))
+const ShowcaseView = defineAsyncComponent(() => import('./views/ShowcaseView.vue'))
+const DemoWorkspace = defineAsyncComponent(() => import('./demo/components/DemoWorkspace.vue'))
+
 type AppMode = 'chat' | 'agent' | 'compare' | 'knowledge' | 'showcase'
 
 const mode = ref<AppMode>('chat')
+const hasVisitedCompare = ref(false)
 const isDemoActive = ref(false)
 const settingsOpen = ref(false)
 const authStore = useAuthStore()
@@ -156,6 +158,16 @@ async function handleLogout() {
   }
 }
 
+watch(
+  mode,
+  (nextMode) => {
+    if (nextMode === 'compare') {
+      hasVisitedCompare.value = true
+    }
+  },
+  { immediate: true }
+)
+
 watch(() => settings.theme, applyTheme)
 </script>
 
@@ -243,7 +255,7 @@ watch(() => settings.theme, applyTheme)
       <section v-if="!isDemoActive && mode === 'agent'" class="mode-page" aria-label="排障 Agent 工作区">
         <AgentWorkspace />
       </section>
-      <section v-show="!isDemoActive && mode === 'compare'" class="mode-page" aria-label="模型对比工作区">
+      <section v-if="hasVisitedCompare" v-show="!isDemoActive && mode === 'compare'" class="mode-page" aria-label="模型对比工作区">
         <CompareChat />
       </section>
       <section v-if="!isDemoActive && mode === 'knowledge'" class="mode-page" aria-label="知识库与评测工作区">

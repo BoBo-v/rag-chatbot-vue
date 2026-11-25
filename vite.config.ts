@@ -119,10 +119,20 @@ export default defineConfig(({ mode }) => ({
         vue(),
     ],
     build: {
-        rollupOptions: {
+        rolldownOptions: {
             input: {
                 main: resolve(__dirname, 'index.html'),
                 preview: resolve(__dirname, 'preview-isolated.html'),
+            },
+            output: {
+                codeSplitting: {
+                    groups: [
+                        { name: 'vendor-highlight', test: /node_modules[\\/]highlight\.js/ },
+                        { name: 'vendor-katex', test: /node_modules[\\/]katex/ },
+                        { name: 'vendor-markdown', test: /node_modules[\\/](markdown-it|dompurify|parse5)/ },
+                        { name: 'vendor-ui', test: /node_modules[\\/](vue|@bobocn|lucide-vue-next|driver\.js|dexie)/ },
+                    ],
+                },
             },
         },
     },

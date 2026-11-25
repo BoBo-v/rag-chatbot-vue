@@ -1,0 +1,319 @@
+/* ═══════════════════════════════════════════════
+   overlays.css — 全局共享浮层、Toast、确认弹窗与引用卡片样式
+   统一复用 tokens.css 语义变量
+   ═══════════════════════════════════════════════ */
+
+/* ─── Toast 通知 ──────────────────────────────── */
+.toast-container {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    z-index: var(--z-toast);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.toast-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 12px 18px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    backdrop-filter: blur(12px);
+    box-shadow: var(--shadow-md);
+    cursor: pointer;
+    pointer-events: auto;
+    max-width: 380px;
+    animation: toast-in var(--motion-slow) var(--ease-standard);
+}
+
+.toast-item.error {
+    border-color: var(--danger-border);
+}
+
+.toast-item.warning {
+    border-color: var(--warning-border);
+}
+
+.toast-item.success {
+    border-color: var(--success-border);
+}
+
+.toast-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.toast-item.error .toast-icon {
+    color: var(--danger);
+    background: var(--danger-bg);
+}
+
+.toast-item.warning .toast-icon {
+    color: var(--warning);
+    background: var(--warning-bg);
+}
+
+.toast-item.success .toast-icon {
+    color: var(--success);
+    background: var(--success-bg);
+}
+
+.toast-msg {
+    line-height: 1.4;
+}
+
+@keyframes toast-in {
+    from { opacity: 0; transform: translateX(40px) scale(0.95); }
+    to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.toast-slide-enter-active {
+    animation: toast-in var(--motion-slow) var(--ease-standard);
+}
+
+.toast-slide-leave-active {
+    transition: opacity var(--motion-base) ease, transform var(--motion-base) ease;
+}
+
+.toast-slide-leave-to {
+    opacity: 0;
+    transform: translateX(40px);
+}
+
+@media (max-width: 767px) {
+    .toast-container {
+        top: 62px;
+        right: 8px;
+        left: 8px;
+    }
+
+    .toast-item {
+        width: 100%;
+        max-width: 100%;
+        min-height: 42px;
+        font-size: 12px;
+        padding: 9px 12px;
+    }
+}
+
+/* ─── ConfirmDialog 确认弹窗 ──────────────────── */
+.confirm-content {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+}
+
+.confirm-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    color: var(--accent);
+    background: var(--accent-bg);
+    border: 1px solid var(--accent-border);
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.confirm-icon.danger {
+    border-color: var(--danger-border);
+    color: var(--danger);
+    background: var(--danger-bg);
+}
+
+.confirm-message {
+    margin: 0;
+    padding-top: 5px;
+    color: var(--text-secondary);
+    line-height: 1.65;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+@media (max-width: 600px) {
+    .confirm-actions > * {
+        flex: 1;
+    }
+}
+
+/* ─── @bobocn/element Modal 主题桥接 ──────────── */
+.vk-modal {
+    max-width: calc(100vw - 24px);
+    border-color: var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+}
+
+.vk-modal__header {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.vk-modal__footer {
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* ─── RAG 引用折叠卡片（RagCitations.vue 共用） ─ */
+.rag-citations {
+    width: 100%;
+    border: 1px solid var(--data-accent-border);
+    border-radius: var(--radius-sm);
+    background: var(--data-accent-bg);
+    color: var(--text-secondary);
+    overflow: hidden;
+}
+
+.rag-citations-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    min-height: 40px;
+    padding: 8px 10px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 12px;
+}
+
+.rag-citations-summary::-webkit-details-marker {
+    display: none;
+}
+
+.rag-citations-chevron {
+    flex: 0 0 auto;
+    color: var(--data-accent);
+    transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.rag-citations[open] .rag-citations-chevron {
+    transform: rotate(90deg);
+}
+
+.rag-citations-title {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+    font-weight: 650;
+}
+
+.rag-citations-state {
+    flex-shrink: 0;
+    border: 1px solid var(--data-accent-border);
+    border-radius: var(--radius-pill);
+    padding: 2px 8px;
+    color: var(--data-accent);
+    background: var(--data-accent-bg);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0;
+    white-space: nowrap;
+}
+
+.rag-citations-body {
+    border-top: 1px solid var(--border-subtle);
+    padding: 10px;
+    background: var(--bg-surface);
+}
+
+.rag-citations-empty {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.rag-citations-list {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.rag-citation-item {
+    padding: 12px 0;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.rag-citation-item:first-child {
+    padding-top: 0;
+    border-top: none;
+}
+
+.rag-citation-item:last-child {
+    padding-bottom: 0;
+}
+
+.rag-citation-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.rag-citation-head strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary);
+}
+
+.rag-citation-head span {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.rag-score-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+}
+
+.rag-score-row span {
+    border: 1px solid var(--data-accent-border);
+    border-radius: var(--radius-xs);
+    padding: 2px 6px;
+    color: var(--data-accent);
+    background: var(--data-accent-bg);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+.rag-citation-text {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}

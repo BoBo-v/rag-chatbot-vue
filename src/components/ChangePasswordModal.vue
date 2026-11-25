@@ -521,7 +521,7 @@ watch(isChangePasswordModalVisible, async (visible) => {
   font-weight: 500;
   border-radius: var(--radius-md, 8px);
   border: 1px solid var(--border-subtle, rgba(196, 181, 253, 0.15));
-  background: var(--bg-hover, rgba(196, 181, 253, 0.05));
+  background: var(--bg-surface-2);
   color: var(--text-muted, #94a3b8);
   cursor: pointer;
   display: inline-flex;

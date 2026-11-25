@@ -37,7 +37,7 @@
           @click="generateCases"
           title="从知识库切片逆向合成单跳、口语化与未收录越界测试用例"
         >
-          <Sparkles :size="14" class="text-cyan-400" aria-hidden="true" />
+          <Sparkles :size="14" class="eval-accent-cyan" aria-hidden="true" />
           {{ isGenerating ? 'AI 出题中...' : '自动出题' }}
         </button>
         <button
@@ -183,7 +183,7 @@
           >
             {{ formatPercent(summary.averageFaithfulness) }}
           </strong>
-          <span v-else class="text-xs text-muted-foreground">需端到端评测</span>
+          <span v-else class="eval-muted-note">需端到端评测</span>
         </div>
         <div class="summary-card highlight-metric">
           <span>契约与转二线合规</span>
@@ -193,7 +193,7 @@
           >
             {{ formatPercent(summary.policyComplianceRate) }}
           </strong>
-          <span v-else class="text-xs text-muted-foreground">需端到端评测</span>
+          <span v-else class="eval-muted-note">需端到端评测</span>
         </div>
         <div class="summary-card">
           <span>越界拒答率</span>
@@ -326,7 +326,7 @@
               <span>MRR: <strong>{{ selectedResult.mrr ? selectedResult.mrr.toFixed(3) : (selectedResult.expectedRank ? (1 / selectedResult.expectedRank).toFixed(2) : '-') }}</strong></span>
               <span>最高分: <strong>{{ formatOptionalScore(selectedResult.bestScore) }}</strong></span>
               <span v-if="selectedResult.faithfulnessScore !== undefined">
-                忠实度: <strong :class="selectedResult.faithfulnessScore >= 0.85 ? 'text-emerald-400' : 'text-amber-400'">{{ (selectedResult.faithfulnessScore * 100).toFixed(1) }}%</strong>
+                忠实度: <strong :class="selectedResult.faithfulnessScore >= 0.85 ? 'eval-score-good' : 'eval-score-warn'">{{ (selectedResult.faithfulnessScore * 100).toFixed(1) }}%</strong>
               </span>
               <span v-if="selectedResult.durationMs">耗时: <strong>{{ selectedResult.durationMs }}ms</strong></span>
             </div>
@@ -337,7 +337,7 @@
               class="rag-eval-hallucination-alert"
             >
               <div class="alert-title">
-                <AlertTriangle :size="16" class="text-rose-400" aria-hidden="true" />
+                <AlertTriangle :size="16" class="eval-icon-danger" aria-hidden="true" />
                 <strong>检测到 {{ selectedResult.unsupportedStatements.length }} 处无依据编造陈述（幻觉嫌疑）：</strong>
               </div>
               <ul class="alert-list">
@@ -353,7 +353,7 @@
               class="rag-eval-policy-alert"
             >
               <div class="alert-title">
-                <ShieldAlert :size="16" class="text-amber-400" aria-hidden="true" />
+                <ShieldAlert :size="16" class="eval-icon-warning" aria-hidden="true" />
                 <strong>违反技术支持契约规则：</strong>
               </div>
               <ul class="alert-list">
@@ -434,7 +434,7 @@
       <div class="rag-eval-modal-container">
         <div class="rag-eval-modal-header">
           <div class="modal-title-group">
-            <FileText :size="18" class="text-cyan-400" aria-hidden="true" />
+            <FileText :size="18" class="eval-accent-cyan" aria-hidden="true" />
             <strong>RAG 系统可靠性评测诊断报告</strong>
           </div>
           <div class="modal-actions">
@@ -842,9 +842,9 @@ function getCaseStateLabel(caseId: string): string {
 function getCaseStateClass(caseId: string): string {
   const result = resultMap.value[caseId]
   if (!result) return ''
-  if (result.status === 'running') return 'text-amber-400'
-  if (result.status === 'error') return 'text-rose-400'
-  return result.passed ? 'text-emerald-400 font-bold' : 'text-rose-400'
+  if (result.status === 'running') return 'eval-state-running'
+  if (result.status === 'error') return 'eval-state-error'
+  return result.passed ? 'eval-state-passed' : 'eval-state-failed'
 }
 
 function loadStoredCases(): RagEvalCase[] {
@@ -1698,6 +1698,36 @@ function formatOptionalScore(value: number | undefined): string {
   border-left: 3px solid var(--accent);
   background: var(--bg-surface-2);
   color: var(--text-secondary);
+}
+
+.eval-accent-cyan {
+  color: var(--data-accent);
+}
+
+.eval-muted-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.eval-state-running,
+.eval-score-warn,
+.eval-icon-warning {
+  color: var(--warning);
+}
+
+.eval-state-error,
+.eval-state-failed,
+.eval-icon-danger {
+  color: var(--danger);
+}
+
+.eval-state-passed {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.eval-score-good {
+  color: var(--success);
 }
 
 @media (max-width: 1180px) {

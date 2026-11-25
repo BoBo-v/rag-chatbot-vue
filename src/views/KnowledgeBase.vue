@@ -395,13 +395,13 @@
               <!-- 右：视觉模型转换后的真实 Markdown -->
               <div class="kb-vision-card">
                 <div class="kb-vision-header">
-                  <span class="kb-vision-title text-indigo">
+                  <span class="kb-vision-title is-accent">
                     ✨ 视觉模型 ({{ fileDetail?.visionInfo?.model || '未知模型' }}) 识别结果
                   </span>
-                  <div class="kb-vision-header-actions flex items-center gap-2">
+                  <div class="kb-vision-header-actions">
                     <button
                       type="button"
-                      class="kb-btn-link text-xs text-indigo underline"
+                      class="kb-btn-link"
                       :disabled="uploading"
                       @click="overwriteFileInputRef?.click()"
                       title="覆盖上传并重新执行视觉识别"
@@ -1298,7 +1298,7 @@ onMounted(loadKnowledgeOverview)
 }
 
 .kb-danger-btn:hover:not(:disabled) {
-  background: var(--danger-surface);
+  background: var(--danger-bg);
 }
 
 .kb-primary:disabled,
@@ -1392,8 +1392,8 @@ onMounted(loadKnowledgeOverview)
   gap: 12px;
   padding: 8px 20px;
   border-bottom: 1px solid var(--border-subtle);
-  background: #090d16;
-  color: #e2e8f0;
+  background: var(--bg-code-header);
+  color: var(--text-primary);
   font-size: 11px;
   z-index: 1;
 }
@@ -1407,16 +1407,16 @@ onMounted(loadKnowledgeOverview)
 .kb-sse-pill {
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(99, 102, 241, 0.25);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.45);
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
   font-family: var(--font-mono);
   font-weight: 600;
   font-size: 10px;
 }
 
 .kb-sse-filename {
-  color: #fbbf24;
+  color: var(--warning);
   font-weight: 600;
 }
 
@@ -1425,26 +1425,27 @@ onMounted(loadKnowledgeOverview)
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  color: #94a3b8;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
 .kb-sse-arrow {
-  color: #475569;
+  color: var(--text-faint);
 }
 
 .kb-sse-stages .is-done {
-  color: #34d399;
+  color: var(--success);
 }
 
 .kb-sse-stages .is-current {
-  color: #ffffff;
+  color: var(--text-primary);
   font-weight: 700;
 }
 
 .kb-sse-stages .is-pulse {
-  background: #f59e0b;
-  color: #090d16;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
   padding: 2px 6px;
   border-radius: 4px;
   font-weight: 800;
@@ -2158,8 +2159,29 @@ onMounted(loadKnowledgeOverview)
   font-weight: 700;
 }
 
-.kb-vision-title.text-indigo {
-  color: #818cf8;
+.kb-vision-title.is-accent {
+  color: var(--accent-text);
+}
+
+.kb-vision-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-btn-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent-text);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.kb-btn-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .kb-vision-meta {
@@ -2173,7 +2195,7 @@ onMounted(loadKnowledgeOverview)
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  background: #0f172a;
+  background: var(--bg-code);
   padding: 20px;
 }
 

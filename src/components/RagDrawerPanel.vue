@@ -463,14 +463,14 @@ function handleCopyPrompt() {
 .rag-drawer-pane {
   width: 500px;
   height: 100%;
-  background: var(--bg-surface, #ffffff);
-  border-left: 1px solid var(--border, #e2e8f0);
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   overflow: hidden;
   position: relative;
-  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 
 @media (max-width: 1023px) {
@@ -946,14 +946,14 @@ function handleCopyPrompt() {
 .prompt-hint-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.25);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
   display: flex;
   align-items: flex-start;
   gap: 8px;
   font-size: 11.5px;
   line-height: 1.5;
-  color: var(--amber-700, #b45309);
+  color: var(--warning);
 }
 
 .prompt-hint-icon {

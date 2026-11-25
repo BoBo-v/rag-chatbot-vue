@@ -3050,7 +3050,7 @@ textarea:disabled {
   padding: 6px 12px;
   border-radius: 8px;
   font-size: 11.5px;
-  background: var(--bg-hover, rgba(0, 0, 0, 0.03));
+  background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
   cursor: pointer;
   transition: all 0.18s ease;

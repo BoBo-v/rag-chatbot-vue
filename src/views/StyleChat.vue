@@ -1,14 +1,8 @@
 <template>
   <div class="chat-shell" :class="{ 'sidebar-collapsed': isSidebarCollapsed }">
 
-    <!-- ── 动态背景 ── -->
-    <div class="bg-canvas">
-      <div class="orb orb-1"></div>
-      <div class="orb orb-2"></div>
-      <div class="orb orb-3"></div>
-      <div class="orb orb-4"></div>
-      <div class="noise"></div>
-    </div>
+    <!-- ── 静态背景画布 ── -->
+    <div class="bg-canvas" aria-hidden="true"></div>
 
     <!-- ── 侧边栏 ── -->
     <aside class="sidebar" :class="{ open: sidebarOpen }">
@@ -762,26 +756,6 @@ v-for="(img, idx) in msg.images" :key="idx"
 
   </div><!-- /main-content -->
 
-    <!-- toast container moved to App.vue -->
-    <transition-group v-if="false" name="toast-slide" tag="div" class="toast-container">
-      <div
-          v-for="t in toast.toasts.value"
-          :key="t.id"
-          class="toast-item"
-          :class="t.type"
-          :role="t.type === 'error' ? 'alert' : 'status'"
-          aria-live="polite"
-          @click="toast.dismiss(t.id)"
-      >
-        <span class="toast-icon" aria-hidden="true">
-          <CircleAlert v-if="t.type === 'error'" :size="16" />
-          <TriangleAlert v-else-if="t.type === 'warning'" :size="16" />
-          <CircleCheck v-else :size="16" />
-        </span>
-        <span class="toast-msg">{{ t.message }}</span>
-      </div>
-    </transition-group>
-
   </div>
 
   <!-- ── 图片大图预览 ── -->
@@ -804,8 +778,6 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
-  CircleCheck,
   ClipboardCheck,
   Code2,
   Copy,

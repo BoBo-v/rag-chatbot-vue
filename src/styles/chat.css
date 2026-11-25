@@ -2652,10 +2652,33 @@
 }
 
 .chat-shell .msg-action-btn[data-tooltip]:hover::after,
-.chat-shell .msg-action-btn[data-tooltip]:hover::before {
+.chat-shell .msg-action-btn[data-tooltip]:hover::before,
+.chat-shell .msg-action-btn[data-tooltip]:focus-visible::after,
+.chat-shell .msg-action-btn[data-tooltip]:focus-visible::before {
     opacity: 1;
     visibility: visible;
     transform: translateX(-50%) translateY(0);
+}
+
+.chat-shell .msg-actions-bar.assistant .msg-action-btn:first-of-type[data-tooltip]::after {
+    left: 0;
+    transform: translateX(0) translateY(4px);
+}
+
+.chat-shell .msg-actions-bar.assistant .msg-action-btn:first-of-type[data-tooltip]:hover::after,
+.chat-shell .msg-actions-bar.assistant .msg-action-btn:first-of-type[data-tooltip]:focus-visible::after {
+    transform: translateX(0) translateY(0);
+}
+
+.chat-shell .msg-actions-bar.user .msg-action-btn:last-of-type[data-tooltip]::after {
+    left: auto;
+    right: 0;
+    transform: translateX(0) translateY(4px);
+}
+
+.chat-shell .msg-actions-bar.user .msg-action-btn:last-of-type[data-tooltip]:hover::after,
+.chat-shell .msg-actions-bar.user .msg-action-btn:last-of-type[data-tooltip]:focus-visible::after {
+    transform: translateX(0) translateY(0);
 }
 
 .chat-shell .msg-action-btn.copied[data-tooltip]::after {

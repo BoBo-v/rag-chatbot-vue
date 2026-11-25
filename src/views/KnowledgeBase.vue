@@ -492,7 +492,11 @@
             :key="result.id"
             class="kb-result-card"
             :class="{ 'is-selected': isSearchResultSelected(result) }"
+            role="button"
+            tabindex="0"
             @click="highlightSearchResult(result, index + 1)"
+            @keydown.enter.prevent="highlightSearchResult(result, index + 1)"
+            @keydown.space.prevent="highlightSearchResult(result, index + 1)"
           >
             <header class="kb-result-card-header font-mono">
               <span class="kb-result-rank" :class="{ 'rank-top': index === 0 }">

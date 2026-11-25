@@ -54,7 +54,11 @@
               :key="`${result.conversationId}-${result.messageId}`"
               class="search-result-item"
               :class="{ active: result.conversationId === currentId }"
+              role="button"
+              tabindex="0"
               @click="handleSearchResultClick(result.conversationId)"
+              @keydown.enter.prevent="handleSearchResultClick(result.conversationId)"
+              @keydown.space.prevent="handleSearchResultClick(result.conversationId)"
           >
             <div class="search-result-title">
               {{ result.title }}
@@ -93,7 +97,11 @@
                 :key="conv.id"
                 class="conv-item"
                 :class="{ active: conv.id === currentId, editing: editingConvId === conv.id }"
+                role="button"
+                tabindex="0"
                 @click="handleSelectConversation(conv.id)"
+                @keydown.enter.self.prevent="handleSelectConversation(conv.id)"
+                @keydown.space.self.prevent="handleSelectConversation(conv.id)"
             >
               <template v-if="editingConvId === conv.id">
                 <input
@@ -289,7 +297,7 @@
             <p class="empty-desc">{{ currentSettings.scenario === 'general' ? '基于已上传知识库文档检索事实依据，直接解答业务与技术疑问' : '选择预设工单用例或直接粘贴客户报障信息进行检索诊断与草稿生成' }}</p>
 
             <!-- 演示沙盒专属体验卡片 -->
-            <div class="demo-entry-card" role="button" tabindex="0" data-tour="demo-card" @click="handleOpenDemo" @keydown.enter="handleOpenDemo">
+            <div class="demo-entry-card" role="button" tabindex="0" data-tour="demo-card" @click="handleOpenDemo" @keydown.enter="handleOpenDemo" @keydown.space.prevent="handleOpenDemo">
               <div class="demo-entry-icon">
                 <Sparkles :size="18" aria-hidden="true" />
               </div>
@@ -357,6 +365,7 @@ class="msg-bubble"
                   title="点击在右侧展开 RAG 链路与切片解释"
                   @click="handleOpenRagDrawer(msg)"
                   @keydown.enter="handleOpenRagDrawer(msg)"
+                  @keydown.space.prevent="handleOpenRagDrawer(msg)"
                 >
                   <div class="rag-bar-left">
                     <span class="rag-mode-chip font-mono">

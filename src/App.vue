@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Bot,
   CircleAlert,
   CircleCheck,
   Columns2,
   Database,
+  KeyRound,
+  LoaderCircle,
+  LogIn,
   LogOut,
   MessageSquare,
   Settings2,
+  ShieldCheck,
   Presentation,
   TriangleAlert,
-  User,
 } from 'lucide-vue-next'
 import StyleChat from './views/StyleChat.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
@@ -22,6 +25,7 @@ import WebPreviewModal from './components/WebPreviewModal.vue'
 import { settings, type ThemeType } from './stores/settings'
 import { useAuthStore } from './stores/auth'
 import { useConversations } from './stores/conversations'
+import { useConfirm } from './composables/useConfirm'
 import { useToast } from './composables/useToast'
 
 const CompareChat = defineAsyncComponent(() => import('./views/CompareChat.vue'))
@@ -37,9 +41,19 @@ const hasVisitedCompare = ref(false)
 const isDemoActive = ref(false)
 const settingsOpen = ref(false)
 const authStore = useAuthStore()
-const { isAuthenticated, user } = authStore
+const { isAuthenticated, isChecking, user } = authStore
 const { generatingConvIds } = useConversations()
+const { confirm } = useConfirm()
 const toast = useToast()
+
+const accountMenuOpen = ref(false)
+const isLoggingOut = ref(false)
+const accountPopoverRef = ref<HTMLElement | null>(null)
+const desktopAccountBtnRef = ref<HTMLElement | null>(null)
+const mobileAccountBtnRef = ref<HTMLElement | null>(null)
+
+const accountUsername = computed(() => user.value?.username || 'admin')
+const accountInitial = computed(() => accountUsername.value.trim().slice(0, 1).toUpperCase() || 'A')
 
 function handleOpenShowcase() {
   mode.value = 'showcase'
@@ -137,6 +151,26 @@ function handleThemeMediaChange() {
   if (settings.theme === 'system') applyTheme('system')
 }
 
+function handleGlobalPointerDown(event: PointerEvent) {
+  if (!accountMenuOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (
+    accountPopoverRef.value?.contains(target)
+    || desktopAccountBtnRef.value?.contains(target)
+    || mobileAccountBtnRef.value?.contains(target)
+  ) {
+    return
+  }
+  accountMenuOpen.value = false
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if (accountMenuOpen.value && event.key === 'Escape') {
+    accountMenuOpen.value = false
+  }
+}
+
 onMounted(() => {
   authStore.checkAuth()
   applyTheme(settings.theme)
@@ -144,19 +178,63 @@ onMounted(() => {
   mediaQuery.addEventListener('change', handleThemeMediaChange)
   syncRouteFromHash()
   window.addEventListener('hashchange', syncRouteFromHash)
+  window.addEventListener('pointerdown', handleGlobalPointerDown)
+  window.addEventListener('keydown', handleGlobalKeydown)
 })
 
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', handleThemeMediaChange)
   window.removeEventListener('hashchange', syncRouteFromHash)
+  window.removeEventListener('pointerdown', handleGlobalPointerDown)
+  window.removeEventListener('keydown', handleGlobalKeydown)
 })
 
+function handleAccountTriggerClick() {
+  if (isChecking.value && !isAuthenticated.value) return
+  if (!isAuthenticated.value) {
+    accountMenuOpen.value = false
+    authStore.openLoginModal()
+    return
+  }
+  accountMenuOpen.value = !accountMenuOpen.value
+}
+
+function handleOpenChangePassword() {
+  accountMenuOpen.value = false
+  authStore.openChangePasswordModal()
+}
+
 async function handleLogout() {
-  const res = await authStore.logout()
-  if (!res.ok) {
-    alert(res.error || '退出登录失败，服务端未能成功撤销会话。')
+  accountMenuOpen.value = false
+  if (isLoggingOut.value) return
+
+  const confirmed = await confirm({
+    title: '退出管理员登录',
+    message: `确定要退出当前账号「${accountUsername.value}」吗？退出后将无法访问受保护的后端知识库与管理员功能。`,
+    confirmText: '退出登录',
+    cancelText: '保持登录',
+    danger: true,
+  })
+  if (!confirmed) return
+
+  isLoggingOut.value = true
+  try {
+    const res = await authStore.logout()
+    if (res.ok) {
+      toast.show('已安全退出登录', 'success')
+    } else {
+      toast.show(res.error || '退出登录失败，服务端未能成功撤销会话。', 'error')
+    }
+  } finally {
+    isLoggingOut.value = false
   }
 }
+
+watch([isAuthenticated, settingsOpen, isDemoActive, mode], ([authed, settingsVisible]) => {
+  if (!authed || settingsVisible) {
+    accountMenuOpen.value = false
+  }
+})
 
 watch(
   mode,
@@ -199,35 +277,67 @@ watch(() => settings.theme, applyTheme)
 
       <div class="rail-footer">
         <span
-          class="workspace-state"
-          :class="{ 'is-demo': isDemoActive }"
-          :title="isDemoActive ? '演示沙盒模式（离线仿真）' : '本地工作区已就绪'"
-          :aria-label="isDemoActive ? '演示沙盒模式' : '本地工作区已就绪'"
-        ></span>
-        <button
-          v-if="isAuthenticated"
-          type="button"
-          class="rail-button"
-          :title="'已登录: ' + (user?.username || 'admin') + ' (点击退出登录)'"
-          aria-label="退出登录"
-          @click="handleLogout"
+          v-if="isDemoActive"
+          class="demo-state-pill"
+          title="演示沙盒模式（离线仿真）"
+          aria-label="演示沙盒模式"
         >
-          <LogOut :size="20" :stroke-width="1.7" aria-hidden="true" />
-          <div class="rail-label-box">
-            <span class="rail-label-main">登出</span>
-          </div>
-        </button>
+          <span class="demo-state-dot" aria-hidden="true"></span>
+          <span>沙盒</span>
+        </span>
         <button
-          v-else
+          ref="desktopAccountBtnRef"
           type="button"
-          class="rail-button"
-          title="点击登录管理员账号"
-          aria-label="管理员登录"
-          @click="authStore.openLoginModal()"
+          class="rail-button account-trigger"
+          :class="{
+            'is-authenticated': isAuthenticated,
+            'is-checking': isChecking && !isAuthenticated,
+            'is-guest': !isAuthenticated && !isChecking,
+            'is-menu-open': isAuthenticated && accountMenuOpen,
+          }"
+          :title="
+            isAuthenticated
+              ? `已登录: ${accountUsername} (点击打开账号菜单)`
+              : isChecking
+                ? '正在校验登录状态...'
+                : '当前未登录，点击登录管理员账号'
+          "
+          :aria-label="
+            isAuthenticated
+              ? `已登录账号 ${accountUsername}，打开账号菜单`
+              : isChecking
+                ? '正在校验登录状态'
+                : '未登录，点击登录'
+          "
+          :aria-expanded="isAuthenticated ? accountMenuOpen : undefined"
+          :aria-haspopup="isAuthenticated ? 'menu' : 'dialog'"
+          @click="handleAccountTriggerClick"
         >
-          <User :size="20" :stroke-width="1.7" aria-hidden="true" />
+          <span v-if="isChecking && !isAuthenticated" class="account-icon-box is-checking" aria-hidden="true">
+            <LoaderCircle :size="18" class="account-spin" />
+          </span>
+          <span v-else-if="isAuthenticated" class="account-avatar" aria-hidden="true">
+            <span class="account-avatar-letter">{{ accountInitial }}</span>
+            <span class="account-status-dot is-online"></span>
+          </span>
+          <span v-else class="account-icon-box is-guest" aria-hidden="true">
+            <LogIn :size="17" :stroke-width="1.9" />
+            <span class="account-status-dot is-guest"></span>
+          </span>
+
           <div class="rail-label-box">
-            <span class="rail-label-main">登录</span>
+            <span class="rail-label-main">
+              {{ isChecking && !isAuthenticated ? '校验中' : isAuthenticated ? accountUsername : '未登录' }}
+            </span>
+            <span
+              class="rail-label-sub account-sub-tag"
+              :class="{
+                'is-online': isAuthenticated,
+                'is-guest': !isAuthenticated && !isChecking,
+              }"
+            >
+              {{ isChecking && !isAuthenticated ? '请稍候' : isAuthenticated ? '已登录' : '点击登录' }}
+            </span>
           </div>
         </button>
         <button
@@ -288,6 +398,31 @@ watch(() => settings.theme, applyTheme)
         <span>介绍</span>
       </button>
       <button
+        ref="mobileAccountBtnRef"
+        type="button"
+        class="mobile-account-btn"
+        :class="{
+          'is-authenticated': isAuthenticated,
+          'is-guest': !isAuthenticated && !isChecking,
+          'is-menu-open': isAuthenticated && accountMenuOpen,
+        }"
+        :aria-label="isAuthenticated ? `已登录 ${accountUsername}，账号菜单` : '未登录，点击登录'"
+        :aria-expanded="isAuthenticated ? accountMenuOpen : undefined"
+        @click="handleAccountTriggerClick"
+      >
+        <span class="mobile-account-icon-wrap" aria-hidden="true">
+          <LoaderCircle v-if="isChecking && !isAuthenticated" :size="18" class="account-spin" />
+          <span v-else-if="isAuthenticated" class="mobile-account-avatar">{{ accountInitial }}</span>
+          <LogIn v-else :size="18" :stroke-width="1.8" />
+          <span
+            v-if="!(isChecking && !isAuthenticated)"
+            class="mobile-account-dot"
+            :class="isAuthenticated ? 'is-online' : 'is-guest'"
+          ></span>
+        </span>
+        <span>{{ isChecking && !isAuthenticated ? '校验' : isAuthenticated ? accountUsername : '登录' }}</span>
+      </button>
+      <button
         type="button"
         aria-label="打开设置"
         data-tour="mobile-settings"
@@ -297,6 +432,52 @@ watch(() => settings.theme, applyTheme)
         <span>设置</span>
       </button>
     </nav>
+
+    <Transition name="account-popover">
+      <div
+        v-if="isAuthenticated && accountMenuOpen && mode !== 'showcase'"
+        ref="accountPopoverRef"
+        class="account-popover"
+        role="menu"
+        aria-label="账号管理菜单"
+      >
+        <div class="account-popover-header">
+          <span class="account-avatar account-avatar-lg" aria-hidden="true">
+            <span class="account-avatar-letter">{{ accountInitial }}</span>
+            <span class="account-status-dot is-online"></span>
+          </span>
+          <div class="account-popover-meta">
+            <div class="account-popover-name">{{ accountUsername }}</div>
+            <div class="account-popover-badge">
+              <ShieldCheck :size="12" aria-hidden="true" />
+              <span>管理员已登录</span>
+            </div>
+          </div>
+        </div>
+        <div class="account-popover-divider"></div>
+        <div class="account-popover-actions">
+          <button
+            type="button"
+            class="account-popover-item"
+            role="menuitem"
+            @click="handleOpenChangePassword"
+          >
+            <KeyRound :size="15" aria-hidden="true" />
+            <span>修改密码</span>
+          </button>
+          <button
+            type="button"
+            class="account-popover-item is-danger"
+            role="menuitem"
+            :disabled="isLoggingOut"
+            @click="handleLogout"
+          >
+            <LogOut :size="15" aria-hidden="true" />
+            <span>{{ isLoggingOut ? '正在退出...' : '退出登录' }}</span>
+          </button>
+        </div>
+      </div>
+    </Transition>
 
     <SettingsPanel v-if="settingsOpen" @close="settingsOpen = false" />
     <ConfirmDialog />
@@ -328,6 +509,7 @@ watch(() => settings.theme, applyTheme)
 
 <style scoped>
 .app-shell {
+  position: relative;
   width: 100%;
   height: 100dvh;
   min-height: 0;
@@ -473,18 +655,279 @@ watch(() => settings.theme, applyTheme)
   box-shadow: var(--focus-ring);
 }
 
-.workspace-state {
-  width: 7px;
-  height: 7px;
-  margin: 0 auto 4px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--success) 55%, transparent);
+.demo-state-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0 auto 2px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.14);
+  color: #c084fc;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
-.workspace-state.is-demo {
+.demo-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: #a855f7;
-  box-shadow: 0 0 10px rgba(168, 85, 247, 0.6);
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.7);
+}
+
+.account-trigger {
+  min-height: 64px;
+  padding: 7px 4px 6px;
+  gap: 5px;
+}
+
+.account-trigger.is-authenticated {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--text-primary);
+}
+
+.account-trigger.is-authenticated:hover,
+.account-trigger.is-authenticated.is-menu-open {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+.account-trigger.is-guest {
+  border: 1px dashed var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--text-secondary);
+}
+
+.account-trigger.is-guest:hover {
+  border-color: var(--warning);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+
+.account-trigger.is-checking {
+  border: 1px dashed var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: wait;
+}
+
+.account-avatar,
+.account-icon-box {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.account-avatar {
+  border: 1px solid var(--success-border);
+  background: color-mix(in srgb, var(--success) 18%, var(--bg-surface));
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.account-avatar-letter {
+  line-height: 1;
+  transform: translateY(-0.5px);
+}
+
+.account-icon-box.is-guest {
+  border: 1px dashed var(--warning-border);
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-surface));
+  color: var(--warning);
+}
+
+.account-icon-box.is-checking {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
+}
+
+.account-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-sidebar);
+}
+
+.account-status-dot.is-online {
+  background: var(--success);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 65%, transparent);
+}
+
+.account-status-dot.is-guest {
+  background: var(--warning);
+}
+
+.account-trigger.is-authenticated .rail-label-main {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.account-trigger.is-guest .rail-label-main {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.account-sub-tag.is-online {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+  font-weight: 600;
+}
+
+.account-sub-tag.is-guest {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.account-trigger:hover .account-sub-tag.is-online {
+  background: color-mix(in srgb, var(--success) 24%, transparent);
+  color: var(--success);
+}
+
+.account-trigger:hover .account-sub-tag.is-guest {
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
+  color: var(--warning);
+}
+
+.account-spin {
+  animation: account-spin 1s linear infinite;
+}
+
+@keyframes account-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.account-popover {
+  position: absolute;
+  left: 88px;
+  bottom: 82px;
+  z-index: var(--z-overlay);
+  width: 216px;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(14px);
+}
+
+.account-popover-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 8px;
+}
+
+.account-avatar-lg {
+  width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+
+.account-popover-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.account-popover-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-popover-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success);
+}
+
+.account-popover-divider {
+  height: 1px;
+  margin: 4px 2px 6px;
+  background: var(--border-subtle);
+}
+
+.account-popover-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.account-popover-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.account-popover-item:hover:not(:disabled) {
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.account-popover-item.is-danger {
+  color: var(--danger);
+}
+
+.account-popover-item.is-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.account-popover-item:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.account-popover-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.account-popover-enter-active,
+.account-popover-leave-active {
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard);
+}
+
+.account-popover-enter-from,
+.account-popover-leave-to {
+  opacity: 0;
+  transform: translateX(-6px) scale(0.97);
 }
 
 .app-shell.is-showcase {
@@ -540,8 +983,8 @@ watch(() => settings.theme, applyTheme)
     position: relative;
     z-index: var(--z-navigation);
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    padding: 5px 6px calc(5px + env(safe-area-inset-bottom));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    padding: 5px 4px calc(5px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-sidebar);
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.12);
@@ -557,12 +1000,12 @@ watch(() => settings.theme, applyTheme)
     gap: 3px;
     border: 0;
     border-radius: var(--radius-sm);
-    padding: 4px;
+    padding: 4px 2px;
     color: var(--text-muted);
     background: transparent;
   }
 
-  .mobile-navigation button span {
+  .mobile-navigation button > span:last-child {
     max-width: 100%;
     overflow: hidden;
     font-size: 10px;
@@ -574,6 +1017,66 @@ watch(() => settings.theme, applyTheme)
   .mobile-navigation button.active {
     color: var(--accent-text);
     background: var(--accent-bg);
+  }
+
+  .mobile-account-btn.is-authenticated {
+    color: var(--success);
+    background: var(--success-bg);
+  }
+
+  .mobile-account-btn.is-guest {
+    color: var(--warning);
+  }
+
+  .mobile-account-icon-wrap {
+    position: relative;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+  }
+
+  .mobile-account-avatar {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--success);
+    background: color-mix(in srgb, var(--success) 18%, var(--bg-surface));
+    border: 1px solid var(--success-border);
+  }
+
+  .mobile-account-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--bg-sidebar);
+  }
+
+  .mobile-account-dot.is-online {
+    background: var(--success);
+  }
+
+  .mobile-account-dot.is-guest {
+    background: var(--warning);
+  }
+
+  .account-popover {
+    left: auto;
+    right: 10px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+  }
+
+  .account-popover-enter-from,
+  .account-popover-leave-to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
   }
 
   .mobile-navigation button:focus-visible {

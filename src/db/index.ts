@@ -134,6 +134,7 @@ export interface DBAgentSession {
     provider: string
     model: string
     agentProfile: string
+    activeRunId?: string
     workbookId?: string
     workbookName?: string
     workbookRevision?: number

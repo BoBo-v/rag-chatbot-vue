@@ -24,7 +24,13 @@ export function isAgentProfileId(value: unknown): value is AgentProfileId {
     return typeof value === 'string' && value.length > 0
 }
 export type AgentRequestRole = 'user' | 'assistant'
-export type AgentTerminalEventType = 'agent_completed' | 'agent_failed' | 'agent_cancelled'
+export type AgentTerminalEventType =
+    | 'agent_completed'
+    | 'agent_failed'
+    | 'agent_cancelled'
+    | 'run_completed'
+    | 'run_failed'
+    | 'run_cancelled'
 
 export type AgentEventType =
     | 'agent_started'
@@ -33,6 +39,8 @@ export type AgentEventType =
     | 'model_completed'
     | 'tool_started'
     | 'tool_completed'
+    | 'approval_required'
+    | 'approval_resolved'
     | 'assistant_message'
     | 'heartbeat'
     | AgentTerminalEventType
@@ -128,10 +136,84 @@ export interface AgentProviderInfo {
     agentModels: string[]
 }
 
+export type PersistentAgentRunStatus =
+    | 'queued'
+    | 'running'
+    | 'waiting_approval'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+
+export interface AgentApprovalSnapshot {
+    approvalId: string
+    runId: string
+    step: number
+    toolCallId: string
+    toolName: string
+    riskLevel: 'medium' | 'high'
+    originalArguments: unknown
+    decision: 'PENDING' | 'APPROVED' | 'EDITED' | 'REJECTED' | 'EXPIRED'
+    mutatedArguments: unknown
+    rejectReason: string | null
+    decidedBy: string | null
+    decidedAt: string | null
+    expiresAt: string
+    createdAt: string
+    reason?: string
+}
+
+export interface AgentRunSnapshot {
+    runId: string
+    runType: 'agent'
+    sessionId: string
+    turnId: string
+    status: PersistentAgentRunStatus
+    provider: string
+    model: string
+    outputText: string
+    lastSequence: number
+    errorCode: string | null
+    errorMessage: string | null
+    createdAt: string
+    startedAt: string | null
+    finishedAt: string | null
+    cancelRequestedAt: string | null
+}
+
+export interface CreatePersistentAgentRunResult {
+    created: boolean
+    run: AgentRunSnapshot
+    pendingApproval: AgentApprovalSnapshot | null
+}
+
+export interface GetPersistentAgentRunResult {
+    run: AgentRunSnapshot
+    pendingApproval: AgentApprovalSnapshot | null
+}
+
+export interface ResolveAgentApprovalInput {
+    decision: 'APPROVED' | 'EDITED' | 'REJECTED'
+    mutatedArguments?: Record<string, unknown>
+    rejectReason?: string
+    idempotencyKey: string
+}
+
+export interface ResolveAgentApprovalResult {
+    applied: boolean
+    idempotent: boolean
+    approval: AgentApprovalSnapshot
+    run: AgentRunSnapshot
+}
+
 export interface AgentStreamOptions {
     accessKey?: string
     signal?: AbortSignal
     onEvent: (event: AgentEvent) => void | Promise<void>
+}
+
+export interface PersistentAgentStreamOptions extends AgentStreamOptions {
+    afterSequence?: number
+    onHeartbeat?: () => void
 }
 
 export class AgentClientError extends Error {
@@ -153,17 +235,25 @@ const agentEventTypes = new Set<AgentEventType>([
     'model_completed',
     'tool_started',
     'tool_completed',
+    'approval_required',
+    'approval_resolved',
     'assistant_message',
     'heartbeat',
     'agent_completed',
     'agent_failed',
     'agent_cancelled',
+    'run_completed',
+    'run_failed',
+    'run_cancelled',
 ])
 
 const terminalEventTypes = new Set<AgentEventType>([
     'agent_completed',
     'agent_failed',
     'agent_cancelled',
+    'run_completed',
+    'run_failed',
+    'run_cancelled',
 ])
 
 export async function fetchAgentProviders(signal?: AbortSignal): Promise<AgentProviderInfo[]> {
@@ -202,6 +292,162 @@ export async function fetchAgentProfiles(accessKey?: string, signal?: AbortSigna
     }
 
     return payload.profiles as AgentProfileInfo[]
+}
+
+export async function createPersistentAgentRun(
+    request: AgentRunRequest,
+    options: { accessKey?: string; signal?: AbortSignal } = {},
+): Promise<CreatePersistentAgentRunResult> {
+    const headers = buildAgentHeaders(options.accessKey)
+    const idemKey = request.idempotencyKey || request.agentTurnId || crypto.randomUUID()
+    headers.set('Idempotency-Key', idemKey)
+
+    let response: Response
+    try {
+        response = await apiFetch('/api/agent/runs', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                ...request,
+                idempotencyKey: idemKey,
+            }),
+            signal: options.signal,
+        })
+    } catch (error) {
+        throw normalizeNetworkError(error, options.signal)
+    }
+
+    if (!response.ok) throw await toApiError(response)
+    const payload = await readJson<CreatePersistentAgentRunResult>(response)
+    if (!payload || !payload.run || typeof payload.created !== 'boolean') {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', '创建 Agent 后台任务返回格式不正确。')
+    }
+    return payload
+}
+
+export async function getPersistentAgentRun(
+    runId: string,
+    options: { accessKey?: string; signal?: AbortSignal } = {},
+): Promise<GetPersistentAgentRunResult> {
+    let response: Response
+    try {
+        response = await apiFetch(`/api/agent/runs/${encodeURIComponent(runId)}`, {
+            headers: buildAgentHeaders(options.accessKey, false),
+            signal: options.signal,
+        })
+    } catch (error) {
+        throw normalizeNetworkError(error, options.signal)
+    }
+
+    if (!response.ok) throw await toApiError(response)
+    const payload = await readJson<GetPersistentAgentRunResult>(response)
+    if (!payload || !payload.run) {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', '查询 Agent 任务快照返回格式不正确。')
+    }
+    return payload
+}
+
+export async function streamPersistentAgentRunEvents(
+    runId: string,
+    options: PersistentAgentStreamOptions,
+): Promise<void> {
+    const afterSequence = typeof options.afterSequence === 'number' && Number.isInteger(options.afterSequence) && options.afterSequence > 0
+        ? options.afterSequence
+        : 0
+    const headers = buildAgentHeaders(options.accessKey, false)
+    headers.set('Accept', 'text/event-stream')
+    if (afterSequence > 0) headers.set('Last-Event-ID', String(afterSequence))
+
+    let response: Response
+    try {
+        response = await apiFetch(`/api/agent/runs/${encodeURIComponent(runId)}/events`, {
+            headers,
+            signal: options.signal,
+        })
+    } catch (error) {
+        throw normalizeNetworkError(error, options.signal)
+    }
+
+    if (!response.ok) throw await toApiError(response)
+    if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 事件接口没有返回预期的 SSE 事件流。')
+    }
+    if (!response.body) {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 事件接口返回了空响应流。')
+    }
+
+    const parser = new AgentSseEventParser(runId, afterSequence, options.onEvent, options.onHeartbeat)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    try {
+        while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            await parser.push(decoder.decode(value, { stream: true }))
+        }
+        await parser.push(decoder.decode())
+        await parser.finish()
+    } catch (error) {
+        await reader.cancel().catch(() => undefined)
+        throw normalizeNetworkError(error, options.signal)
+    } finally {
+        reader.releaseLock()
+    }
+}
+
+export async function resolveAgentApproval(
+    runId: string,
+    approvalId: string,
+    input: ResolveAgentApprovalInput,
+    options: { accessKey?: string; signal?: AbortSignal } = {},
+): Promise<ResolveAgentApprovalResult> {
+    const headers = buildAgentHeaders(options.accessKey)
+    headers.set('Idempotency-Key', input.idempotencyKey)
+
+    let response: Response
+    try {
+        response = await apiFetch(
+            `/api/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`,
+            {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(input),
+                signal: options.signal,
+            },
+        )
+    } catch (error) {
+        throw normalizeNetworkError(error, options.signal)
+    }
+
+    if (!response.ok) throw await toApiError(response)
+    const payload = await readJson<ResolveAgentApprovalResult>(response)
+    if (!payload || !payload.approval || !payload.run) {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', '审批提交返回格式不正确。')
+    }
+    return payload
+}
+
+export async function cancelPersistentAgentRun(
+    runId: string,
+    options: { accessKey?: string; signal?: AbortSignal } = {},
+): Promise<AgentRunSnapshot> {
+    let response: Response
+    try {
+        response = await apiFetch(`/api/agent/runs/${encodeURIComponent(runId)}/cancel`, {
+            method: 'POST',
+            headers: buildAgentHeaders(options.accessKey, false),
+            signal: options.signal,
+        })
+    } catch (error) {
+        throw normalizeNetworkError(error, options.signal)
+    }
+
+    if (!response.ok) throw await toApiError(response)
+    const payload = await readJson<{ run?: AgentRunSnapshot }>(response)
+    if (!payload?.run) {
+        throw new AgentClientError('AGENT_PROTOCOL_ERROR', '取消 Agent 任务返回格式不正确。')
+    }
+    return payload.run
 }
 
 export async function streamAgentRun(
@@ -257,6 +503,111 @@ export function saveAgentAccessKey(value: string): void {
     const normalized = value.trim()
     if (normalized) sessionStorage.setItem(AGENT_ACCESS_KEY_STORAGE_KEY, normalized)
     else sessionStorage.removeItem(AGENT_ACCESS_KEY_STORAGE_KEY)
+}
+
+class AgentSseEventParser {
+    private buffer = ''
+    private lastSequence: number
+    private terminalReceived = false
+    private readonly runId: string
+    private readonly onEvent: AgentStreamOptions['onEvent']
+    private readonly onHeartbeat?: () => void
+
+    constructor(
+        runId: string,
+        afterSequence: number,
+        onEvent: AgentStreamOptions['onEvent'],
+        onHeartbeat?: () => void,
+    ) {
+        this.runId = runId
+        this.lastSequence = afterSequence
+        this.onEvent = onEvent
+        this.onHeartbeat = onHeartbeat
+    }
+
+    async push(chunk: string): Promise<void> {
+        this.buffer += chunk
+        const blocks = this.buffer.split(/\r?\n\r?\n/)
+        this.buffer = blocks.pop() ?? ''
+        for (const block of blocks) await this.consume(block)
+    }
+
+    async finish(): Promise<void> {
+        if (this.buffer.trim()) await this.consume(this.buffer)
+        this.buffer = ''
+        if (!this.terminalReceived) {
+            throw new AgentClientError('AGENT_STREAM_INCOMPLETE', 'Agent 事件流在终态返回前已结束。')
+        }
+    }
+
+    private async consume(block: string): Promise<void> {
+        if (!block.trim() || this.terminalReceived) return
+        if (block.trimStart().startsWith(':')) {
+            this.onHeartbeat?.()
+            return
+        }
+        const lines = block.split(/\r?\n/)
+        const rawId = lines.find(line => line.startsWith('id:'))?.slice(3).trim()
+        const eventType = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
+        const dataText = lines
+            .filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).trimStart())
+            .join('\n')
+        if (!rawId || !eventType || !dataText || !/^[1-9][0-9]*$/.test(rawId)) {
+            throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent SSE 事件缺少有效的 id、event 或 data。')
+        }
+
+        let value: unknown
+        try {
+            value = JSON.parse(dataText)
+        } catch (error) {
+            throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent SSE 事件包含无效 JSON。', undefined, { cause: error })
+        }
+
+        if (!isRecord(value) || value.version !== AGENT_EVENT_VERSION) {
+            throw new AgentClientError('AGENT_PROTOCOL_VERSION_UNSUPPORTED', '不支持的 Agent SSE 事件版本。')
+        }
+        const sequence = Number(value.sequence)
+        const rawType = typeof value.type === 'string' ? value.type : eventType
+        const timestamp = typeof value.timestamp === 'string' ? value.timestamp : new Date().toISOString()
+        const data = isRecord(value.data) ? value.data : {}
+        const runId = typeof value.runId === 'string' ? value.runId : this.runId
+        if (!Number.isInteger(sequence) || sequence !== Number(rawId) || runId !== this.runId) {
+            throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent SSE 事件标识或序号不一致。')
+        }
+        if (sequence <= this.lastSequence) {
+            throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent SSE 事件序号未单调递增。')
+        }
+        if (!agentEventTypes.has(rawType as AgentEventType)) {
+            throw new AgentClientError('AGENT_PROTOCOL_ERROR', `未知的 Agent 事件类型 ${rawType}。`)
+        }
+
+        const normalizedType = normalizeSseEventType(rawType as AgentEventType)
+        const step = typeof data.step === 'number' && Number.isInteger(data.step) && data.step >= 0 ? data.step : 0
+        const event: AgentEvent = {
+            version: AGENT_EVENT_VERSION,
+            sequence,
+            requestId: typeof data.requestId === 'string' && data.requestId ? data.requestId : runId,
+            agentRunId: runId,
+            step,
+            timestamp,
+            type: normalizedType,
+            data,
+        }
+
+        this.lastSequence = sequence
+        if (terminalEventTypes.has(rawType as AgentEventType)) {
+            this.terminalReceived = true
+        }
+        await this.onEvent(event)
+    }
+}
+
+function normalizeSseEventType(type: AgentEventType): AgentEventType {
+    if (type === 'run_completed') return 'agent_completed'
+    if (type === 'run_failed') return 'agent_failed'
+    if (type === 'run_cancelled') return 'agent_cancelled'
+    return type
 }
 
 class AgentEventParser {
@@ -338,8 +689,9 @@ function parseAgentEvent(value: unknown): AgentEvent {
     return value as unknown as AgentEvent
 }
 
-function buildAgentHeaders(accessKey: string | undefined): Headers {
-    const headers = new Headers({ 'Content-Type': 'application/json' })
+function buildAgentHeaders(accessKey: string | undefined, includeJsonContentType = true): Headers {
+    const headers = new Headers()
+    if (includeJsonContentType) headers.set('Content-Type', 'application/json')
     const normalized = accessKey?.trim()
     if (normalized) headers.set('x-agent-api-key', normalized)
     return headers

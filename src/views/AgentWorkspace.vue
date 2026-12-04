@@ -17,7 +17,7 @@
           <UiSelect
             v-model="selectedModelKey"
             :options="agentModelUiOptions"
-            :disabled="providersLoading || agent.isRunning.value || modelOptions.length === 0"
+            :disabled="providersLoading || agent.isBusy.value || modelOptions.length === 0"
             header-text="选择运行模型"
             root-class="agent-topbar-ui-select"
           />
@@ -28,7 +28,7 @@
           <UiSelect
             v-model="selectedProfile"
             :options="agentProfileUiOptions"
-            :disabled="agent.isRunning.value"
+            :disabled="agent.isBusy.value"
             header-text="选择 Agent 预设"
             root-class="agent-topbar-ui-select"
           />
@@ -73,14 +73,14 @@
         <button
           type="button"
           class="agent-icon-button agent-activity-toggle-btn"
-          :class="{ 'has-active': agent.isRunning.value }"
+          :class="{ 'has-active': agent.isBusy.value }"
           :title="activityCollapsed ? '展开执行过程' : '收起执行过程'"
           :aria-label="activityCollapsed ? '展开执行过程' : '收起执行过程'"
           :aria-expanded="!activityCollapsed"
           @click="toggleActivity"
         >
           <PanelRight :size="16" aria-hidden="true" />
-          <span v-if="agent.isRunning.value" class="agent-activity-badge" aria-hidden="true"></span>
+          <span v-if="agent.isBusy.value" class="agent-activity-badge" aria-hidden="true"></span>
         </button>
 
         <button
@@ -88,7 +88,7 @@
           class="agent-icon-button"
           title="清空运行记录"
           aria-label="清空运行记录"
-          :disabled="agent.isRunning.value || messages.length === 0"
+          :disabled="agent.isBusy.value || messages.length === 0"
           @click="clearWorkspace"
         >
           <Trash2 :size="16" aria-hidden="true" />
@@ -133,7 +133,7 @@
               type="button"
               title="新建 Agent 会话"
               aria-label="新建 Agent 会话"
-              :disabled="agent.isRunning.value"
+              :disabled="agent.isBusy.value"
               @click="startNewAgentSession"
             >
               <Plus :size="17" aria-hidden="true" />
@@ -174,7 +174,7 @@
             <button
               type="button"
               class="agent-history-select"
-              :disabled="agent.isRunning.value"
+              :disabled="agent.isBusy.value"
               @click="selectAgentSession(session.id)"
             >
               <strong>{{ session.title }}</strong>
@@ -194,7 +194,7 @@
               class="agent-history-delete"
               title="删除会话"
               aria-label="删除会话"
-              :disabled="agent.isRunning.value"
+              :disabled="agent.isBusy.value"
               @click="removeAgentSession(session)"
             >
               <Trash2 :size="14" aria-hidden="true" />
@@ -206,7 +206,7 @@
       <section class="agent-conversation" aria-label="Agent 对话">
         <div ref="messageFeed" class="agent-message-feed" aria-live="polite">
           <!-- 空状态引导卡片 -->
-          <div v-if="messages.length === 0 && !agent.isRunning.value" class="agent-empty">
+          <div v-if="messages.length === 0 && !agent.isBusy.value" class="agent-empty">
             <div class="agent-empty-hero">
               <div class="agent-empty-icon">
                 <Bot :size="30" :stroke-width="1.6" aria-hidden="true" />
@@ -306,7 +306,7 @@
                         <button
                           type="button"
                           class="conflict-item-btn-run"
-                          :disabled="agent.isRunning.value"
+                          :disabled="agent.isBusy.value"
                           title="立即发送给 Agent 执行"
                           @click="handleExecuteOption(opt.prompt)"
                         >
@@ -316,7 +316,7 @@
                         <button
                           type="button"
                           class="conflict-item-btn-fill"
-                          :disabled="agent.isRunning.value"
+                          :disabled="agent.isBusy.value"
                           title="填入输入框编辑"
                           @click="handleSelectOption(opt.prompt)"
                         >
@@ -439,6 +439,150 @@
             </div>
           </article>
 
+          <article
+            v-if="agent.status.value === 'waiting_approval' && agent.pendingApproval.value"
+            class="agent-hitl-card"
+            role="region"
+            aria-label="高风险操作人工审批"
+          >
+            <header class="hitl-card-header">
+              <div class="hitl-card-title-row">
+                <span class="hitl-risk-badge" :class="`is-${agent.pendingApproval.value.riskLevel}`">
+                  <TriangleAlert :size="14" aria-hidden="true" />
+                  <span>{{ agent.pendingApproval.value.riskLevel === 'high' ? '高风险审批' : '中风险审批' }}</span>
+                </span>
+                <strong class="hitl-tool-name">{{ agent.pendingApproval.value.toolName }}</strong>
+                <span class="hitl-step-tag">Step {{ agent.pendingApproval.value.step }}</span>
+              </div>
+              <span class="hitl-expires-tag">
+                过期时间 {{ formatEventTime(agent.pendingApproval.value.expiresAt) }}
+              </span>
+            </header>
+
+            <p class="hitl-reason">
+              {{ agent.pendingApproval.value.reason || '该操作将修改工作簿数据，需要人工确认参数后方可执行。' }}
+            </p>
+
+            <div class="hitl-args-section">
+              <div class="hitl-args-header">
+                <span>{{ approvalEditMode ? '编辑工具参数 (JSON)' : '待执行工具参数' }}</span>
+                <button
+                  type="button"
+                  class="hitl-mode-link"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="toggleApprovalEditMode"
+                >
+                  <Pencil :size="12" aria-hidden="true" />
+                  <span>{{ approvalEditMode ? '取消改参' : '修改参数' }}</span>
+                </button>
+              </div>
+              <textarea
+                v-if="approvalEditMode"
+                v-model="approvalMutatedArgsText"
+                class="hitl-args-editor"
+                rows="7"
+                spellcheck="false"
+                aria-label="修改工具参数 JSON"
+              ></textarea>
+              <pre v-else class="hitl-args-preview">{{ formattedApprovalArgs }}</pre>
+            </div>
+
+            <div v-if="approvalRejectMode" class="hitl-reject-box">
+              <label class="hitl-reject-label" for="hitl-reject-reason-input">拒绝原因（将反馈给模型重新规划）</label>
+              <input
+                id="hitl-reject-reason-input"
+                v-model="approvalRejectReason"
+                type="text"
+                class="hitl-reject-input"
+                placeholder="例如：只修改文具分类，不要全表改动"
+                maxlength="300"
+              />
+            </div>
+
+            <p v-if="approvalLocalError || agent.approvalError.value" class="hitl-error-text" role="alert">
+              {{ approvalLocalError || agent.approvalError.value }}
+            </p>
+
+            <footer class="hitl-card-actions">
+              <template v-if="approvalEditMode">
+                <button
+                  type="button"
+                  class="hitl-btn is-primary"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="handleSubmitApproval('EDITED')"
+                >
+                  <Check :size="14" aria-hidden="true" />
+                  <span>{{ agent.approvalSubmitting.value ? '提交中...' : '确认改参并执行' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="hitl-btn is-ghost"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="toggleApprovalEditMode"
+                >
+                  返回
+                </button>
+              </template>
+              <template v-else-if="approvalRejectMode">
+                <button
+                  type="button"
+                  class="hitl-btn is-danger"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="handleSubmitApproval('REJECTED')"
+                >
+                  <X :size="14" aria-hidden="true" />
+                  <span>{{ agent.approvalSubmitting.value ? '提交中...' : '确认拒绝该操作' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="hitl-btn is-ghost"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="approvalRejectMode = false"
+                >
+                  返回
+                </button>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  class="hitl-btn is-primary"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="handleSubmitApproval('APPROVED')"
+                >
+                  <Check :size="14" aria-hidden="true" />
+                  <span>{{ agent.approvalSubmitting.value ? '提交中...' : '批准执行' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="hitl-btn is-secondary"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="toggleApprovalEditMode"
+                >
+                  <Pencil :size="14" aria-hidden="true" />
+                  <span>修改参数</span>
+                </button>
+                <button
+                  type="button"
+                  class="hitl-btn is-danger-outline"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="openApprovalRejectMode"
+                >
+                  <X :size="14" aria-hidden="true" />
+                  <span>拒绝</span>
+                </button>
+                <button
+                  type="button"
+                  class="hitl-btn is-ghost"
+                  :disabled="agent.approvalSubmitting.value"
+                  @click="agent.cancel"
+                >
+                  <CircleStop :size="14" aria-hidden="true" />
+                  <span>取消任务</span>
+                </button>
+              </template>
+            </footer>
+          </article>
+
           <article v-if="agent.status.value === 'failed'" class="agent-run-message is-error" role="alert">
             <CircleX :size="18" aria-hidden="true" />
             <div>
@@ -540,7 +684,7 @@
                     type="button"
                     class="capsule-btn"
                     title="下载当前绑定的工作簿快照"
-                    :disabled="agent.isRunning.value"
+                    :disabled="agent.isBusy.value"
                     @click="downloadCurrentWorkbook"
                   >
                     <Download :size="12" aria-hidden="true" />
@@ -550,7 +694,7 @@
                     type="button"
                     class="capsule-btn"
                     title="更换工作簿文件"
-                    :disabled="agent.isRunning.value || workbookUploading"
+                    :disabled="agent.isBusy.value || workbookUploading"
                     @click="() => triggerWorkbookUpload()"
                   >
                     <FileUp :size="12" aria-hidden="true" />
@@ -560,7 +704,7 @@
                     type="button"
                     class="capsule-remove-btn"
                     title="移除已绑定的工作簿"
-                    :disabled="agent.isRunning.value"
+                    :disabled="agent.isBusy.value"
                     @click="detachWorkbook"
                   >
                     <X :size="13" aria-hidden="true" />
@@ -580,7 +724,7 @@
                       type="button"
                       class="capsule-btn"
                       title="设为可写目标工作簿"
-                      :disabled="agent.isRunning.value"
+                      :disabled="agent.isBusy.value"
                       @click="promoteSourceToTarget(source)"
                     >
                       <Check :size="13" aria-hidden="true" />
@@ -590,7 +734,7 @@
                       type="button"
                       class="capsule-remove-btn"
                       title="移除只读源工作簿"
-                      :disabled="agent.isRunning.value"
+                      :disabled="agent.isBusy.value"
                       @click="removeSourceWorkbook(source.workbookId)"
                     >
                       <X :size="13" aria-hidden="true" />
@@ -600,7 +744,7 @@
                 <button
                   type="button"
                   class="source-workbook-add"
-                  :disabled="agent.isRunning.value || workbookUploading || auxiliaryWorkbooks.length >= 3"
+                  :disabled="agent.isBusy.value || workbookUploading || auxiliaryWorkbooks.length >= 3"
                   @click="() => triggerWorkbookUpload('source')"
                 >
                   <Plus :size="14" aria-hidden="true" />
@@ -635,7 +779,7 @@
               v-model="prompt"
               rows="3"
               maxlength="8000"
-              :disabled="agent.isRunning.value"
+              :disabled="agent.isBusy.value"
               :placeholder="composerPlaceholder"
               aria-label="Agent 任务"
               @keydown="handlePromptKeydown"
@@ -643,7 +787,7 @@
             <span class="agent-char-count">{{ prompt.length }}/8000</span>
           </div>
           <button
-            v-if="agent.isRunning.value"
+            v-if="agent.isBusy.value"
             type="button"
             class="agent-action-btn stop-btn"
             :disabled="agent.status.value === 'cancelling'"
@@ -826,7 +970,7 @@
                 <button
                   type="button"
                   class="btn-option-execute"
-                  :disabled="agent.isRunning.value"
+                  :disabled="agent.isBusy.value"
                   title="立即发送此决策给 Agent 执行"
                   @click="handleExecuteOption(opt.prompt)"
                 >
@@ -836,7 +980,7 @@
                 <button
                   type="button"
                   class="btn-option-fill"
-                  :disabled="agent.isRunning.value"
+                  :disabled="agent.isBusy.value"
                   title="填入输入框，可在修改后发送"
                   @click="handleSelectOption(opt.prompt)"
                 >
@@ -1280,7 +1424,7 @@ function closeConflictModal() {
 
 async function handleExecuteOption(promptText: string) {
   isConflictModalOpen.value = false
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   prompt.value = promptText
   await submitTask(promptText)
 }
@@ -1375,7 +1519,7 @@ const composerPlaceholder = computed(() => {
   }
   return '输入需要 Agent 执行的任务'
 })
-const canRetry = computed(() => Boolean(lastRequest.value && !agent.isRunning.value))
+const canRetry = computed(() => Boolean(lastRequest.value && !agent.isBusy.value))
 const activityEvents = computed(() => agent.events.value.filter(event => event.type !== 'heartbeat'))
 const displayErrorMessage = computed(() => describeAgentError(agent.errorCode.value, agent.errorMessage.value))
 
@@ -1407,7 +1551,7 @@ const displayedExecution = computed(() => {
   const currentProfile = dynamicProfiles.value.find(p => p.id === selectedProfile.value)
   const defaultMaxTurns = currentProfile?.maxModelTurns ?? 8
 
-  if (agent.isRunning.value) {
+  if (agent.isBusy.value) {
     return {
       isLive: true,
       status: agent.status.value,
@@ -1484,6 +1628,7 @@ const statusLabel = computed(() => ({
   queued: '排队中',
   running: '运行中',
   using_tool: '执行工具',
+  waiting_approval: '待审批',
   cancelling: '停止中',
   completed: '已完成',
   failed: '失败',
@@ -1496,10 +1641,84 @@ const activeStatusText = computed(() => {
     case 'queued': return '模型资源繁忙，任务正在队列中等待...'
     case 'running': return `模型正在处理第 ${Math.max(agent.currentStep.value, 1)} 步...`
     case 'using_tool': return '正在执行已批准的后端工具...'
+    case 'waiting_approval': return '检测到高风险操作，等待人工审批确认...'
     case 'cancelling': return '正在终止模型和工具调用...'
     default: return 'Agent 正在运行...'
   }
 })
+
+const approvalEditMode = ref(false)
+const approvalRejectMode = ref(false)
+const approvalMutatedArgsText = ref('')
+const approvalRejectReason = ref('')
+const approvalLocalError = ref('')
+
+const formattedApprovalArgs = computed(() => {
+  const raw = agent.pendingApproval.value?.originalArguments
+  if (raw === undefined) return '{}'
+  try {
+    return JSON.stringify(raw, null, 2)
+  } catch {
+    return String(raw)
+  }
+})
+
+watch(
+  () => agent.pendingApproval.value?.approvalId,
+  () => {
+    approvalEditMode.value = false
+    approvalRejectMode.value = false
+    approvalRejectReason.value = ''
+    approvalLocalError.value = ''
+    approvalMutatedArgsText.value = formattedApprovalArgs.value
+  },
+  { immediate: true },
+)
+
+function toggleApprovalEditMode(): void {
+  approvalRejectMode.value = false
+  approvalLocalError.value = ''
+  approvalEditMode.value = !approvalEditMode.value
+  if (approvalEditMode.value) {
+    approvalMutatedArgsText.value = formattedApprovalArgs.value
+  }
+}
+
+function openApprovalRejectMode(): void {
+  approvalEditMode.value = false
+  approvalLocalError.value = ''
+  approvalRejectMode.value = true
+}
+
+async function handleSubmitApproval(decision: 'APPROVED' | 'EDITED' | 'REJECTED'): Promise<void> {
+  approvalLocalError.value = ''
+  let mutatedArguments: Record<string, unknown> | undefined
+  if (decision === 'EDITED') {
+    try {
+      const parsed = JSON.parse(approvalMutatedArgsText.value)
+      if (!isRecord(parsed)) {
+        approvalLocalError.value = '修改后的工具参数必须是 JSON 对象。'
+        return
+      }
+      mutatedArguments = parsed
+    } catch {
+      approvalLocalError.value = 'JSON 格式不正确，请检查后再提交。'
+      return
+    }
+  }
+
+  const ok = await agent.submitApproval({
+    decision,
+    mutatedArguments,
+    rejectReason: decision === 'REJECTED' ? approvalRejectReason.value.trim() || undefined : undefined,
+    accessKey: accessKey.value,
+  })
+  if (ok) {
+    approvalEditMode.value = false
+    approvalRejectMode.value = false
+    approvalRejectReason.value = ''
+  }
+}
 
 watch(accessKey, saveAgentAccessKey)
 watch(modelOptions, options => {
@@ -1573,7 +1792,7 @@ async function loadProviders(): Promise<void> {
 }
 
 function triggerWorkbookUpload(role: 'target' | 'source' = 'target'): void {
-  if (agent.isRunning.value || workbookUploading.value) return
+  if (agent.isBusy.value || workbookUploading.value) return
   if (role === 'source' && auxiliaryWorkbooks.value.length >= 3) return
   workbookUploadRole.value = role
   workbookFileInputRef.value?.click()
@@ -1592,7 +1811,7 @@ async function onWorkbookFileSelected(event: Event): Promise<void> {
 
 function onWorkbookDragEnter(event: DragEvent): void {
   if (!event.dataTransfer?.types.includes('Files')) return
-  if (agent.isRunning.value || workbookUploading.value) return
+  if (agent.isBusy.value || workbookUploading.value) return
   dragEnterCounter++
   if (dragEnterCounter === 1) {
     isWorkbookDragOver.value = true
@@ -1601,7 +1820,7 @@ function onWorkbookDragEnter(event: DragEvent): void {
 
 function onWorkbookDragOver(event: DragEvent): void {
   if (!event.dataTransfer?.types.includes('Files')) return
-  if (agent.isRunning.value || workbookUploading.value) return
+  if (agent.isBusy.value || workbookUploading.value) return
   isWorkbookDragOver.value = true
 }
 
@@ -1615,7 +1834,7 @@ function onWorkbookDragLeave(): void {
 async function onWorkbookDrop(event: DragEvent): Promise<void> {
   dragEnterCounter = 0
   isWorkbookDragOver.value = false
-  if (agent.isRunning.value || workbookUploading.value) return
+  if (agent.isBusy.value || workbookUploading.value) return
   const file = event.dataTransfer?.files?.[0]
   if (!file) return
   await handleWorkbookUpload(file)
@@ -1703,7 +1922,7 @@ async function handleWorkbookUpload(file: File): Promise<void> {
 }
 
 async function detachWorkbook(): Promise<void> {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   const fallbackProfile = previousProfileBeforeBind.value || 'agent-v1'
   attachedWorkbook.value = null
   auxiliaryWorkbooks.value = []
@@ -1734,13 +1953,13 @@ async function persistWorkbookBindings(): Promise<void> {
 }
 
 async function removeSourceWorkbook(workbookId: string): Promise<void> {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   auxiliaryWorkbooks.value = auxiliaryWorkbooks.value.filter(source => source.workbookId !== workbookId)
   await persistWorkbookBindings()
 }
 
 async function promoteSourceToTarget(source: AgentAuxiliaryWorkbookBinding): Promise<void> {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   const sourceIndex = auxiliaryWorkbooks.value.findIndex(item => item.workbookId === source.workbookId)
   if (sourceIndex < 0) return
   const previousTarget = attachedWorkbook.value
@@ -1796,7 +2015,7 @@ async function downloadArtifactWorkbook(artifact?: AgentWorkbookArtifact): Promi
 async function submitTask(eventOrCustomTask?: SubmitEvent | string): Promise<void> {
   const task = (typeof eventOrCustomTask === 'string' ? eventOrCustomTask : prompt.value).trim()
   const runtime = selectedModel.value
-  if (!task || !runtime || agent.isRunning.value) return
+  if (!task || !runtime || agent.isBusy.value) return
 
   const request: AgentRunRequest = {
     agentProfile: selectedProfile.value,
@@ -1872,13 +2091,41 @@ function truncateAgentContextContent(content: string): string {
 }
 
 async function retryLastTask(): Promise<void> {
-  if (!lastRequest.value || agent.isRunning.value) return
+  if (!lastRequest.value || agent.isBusy.value) return
   await executeRequest(lastRequest.value)
 }
 
 async function executeRequest(request: AgentRunRequest): Promise<void> {
-  await agent.run(request, accessKey.value)
-  let executionSnapshot: AgentStoredExecution | undefined = undefined
+  const targetSessionId = activeSessionId.value
+  await agent.run(request, accessKey.value, {
+    onRunCreated: async (runId) => {
+      if (targetSessionId) {
+        await db.agentSessions.update(targetSessionId, {
+          activeRunId: runId,
+          updatedAt: Date.now(),
+        }).catch(() => undefined)
+      }
+    },
+  })
+  await finalizeAgentRunOutcome(request, targetSessionId)
+}
+
+async function finalizeAgentRunOutcome(
+  request: AgentRunRequest,
+  targetSessionId: string | null,
+): Promise<void> {
+  if (targetSessionId && activeSessionId.value !== targetSessionId) {
+    return
+  }
+
+  if (targetSessionId && ['completed', 'failed', 'cancelled'].includes(agent.status.value)) {
+    await db.agentSessions.update(targetSessionId, {
+      activeRunId: undefined,
+      updatedAt: Date.now(),
+    }).catch(() => undefined)
+  }
+
+  let executionSnapshot: AgentStoredExecution | undefined
   try {
     executionSnapshot = JSON.parse(JSON.stringify(agent.exportSnapshot()))
   } catch {
@@ -2038,7 +2285,7 @@ function resetWorkspaceState(): void {
 }
 
 function startNewAgentSession(): void {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   ++sessionSwitchSeq
   switchingSessionId.value = null
   if (activeSessionId.value !== null) {
@@ -2050,7 +2297,7 @@ function startNewAgentSession(): void {
 }
 
 function clearWorkspace(): void {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   ++sessionSwitchSeq
   switchingSessionId.value = null
   saveAgentDraft(activeSessionId.value, '')
@@ -2092,7 +2339,7 @@ async function restoreAgentHistory(): Promise<void> {
 
 async function selectAgentSession(sessionId: string): Promise<void> {
   if (
-    agent.isRunning.value
+    agent.isBusy.value
     || sessionId === activeSessionId.value
     || sessionId === switchingSessionId.value
   ) {
@@ -2161,10 +2408,34 @@ async function openAgentSession(
   scrollToLatest()
 
   await applyAgentSessionWorkbookRuntime(session, currentSwitchSeq)
+
+  if (session.activeRunId && currentSwitchSeq === sessionSwitchSeq && activeSessionId.value === session.id) {
+    void resumeSessionActiveRun(session, session.activeRunId, currentSwitchSeq)
+  }
+}
+
+async function resumeSessionActiveRun(
+  session: AgentSessionListItem,
+  runId: string,
+  switchSeq: number,
+): Promise<void> {
+  await agent.attachExistingRun(runId, accessKey.value)
+  if (switchSeq !== sessionSwitchSeq || activeSessionId.value !== session.id) return
+  if (!['completed', 'failed', 'cancelled'].includes(agent.status.value)) return
+
+  const syntheticRequest: AgentRunRequest = {
+    agentProfile: session.agentProfile,
+    provider: session.provider,
+    model: session.model,
+    agentSessionId: session.id,
+    messages: [],
+    ...(session.workbookId ? { workbookId: session.workbookId, baseRevision: session.workbookRevision } : {}),
+  }
+  await finalizeAgentRunOutcome(syntheticRequest, session.id)
 }
 
 async function removeAgentSession(session: AgentSessionListItem): Promise<void> {
-  if (agent.isRunning.value) return
+  if (agent.isBusy.value) return
   const confirmed = await confirm({
     title: '删除 Agent 会话',
     message: `确定删除“${session.title}”吗？删除后无法恢复。`,
@@ -2376,10 +2647,15 @@ function eventTitle(event: AgentEvent): string {
     case 'model_completed': return `模型调用 #${event.step} 完成`
     case 'tool_started': return `执行工具 ${readText(event.data.name, 'unknown')}`
     case 'tool_completed': return `工具 ${readText(event.data.name, 'unknown')} 已结束`
+    case 'approval_required': return `等待审批 ${readText(event.data.toolName, '高危工具')}`
+    case 'approval_resolved': return `审批结果 ${readText(event.data.decision, '已处理')}`
     case 'assistant_message': return '最终答复已生成'
-    case 'agent_completed': return 'Agent 运行完成'
-    case 'agent_failed': return 'Agent 运行失败'
-    case 'agent_cancelled': return 'Agent 运行取消'
+    case 'agent_completed':
+    case 'run_completed': return 'Agent 运行完成'
+    case 'agent_failed':
+    case 'run_failed': return 'Agent 运行失败'
+    case 'agent_cancelled':
+    case 'run_cancelled': return 'Agent 运行取消'
     case 'heartbeat': return '连接保持中'
   }
 }
@@ -2395,18 +2671,23 @@ function eventDetail(event: AgentEvent): string {
     }
     case 'tool_started': return `第 ${readNumber(event.data.ordinal)} 次工具调用`
     case 'tool_completed': return `${event.data.isError === true ? '执行失败' : '执行成功'} · ${readNumber(event.data.durationMs)} ms`
+    case 'approval_required': return readText(event.data.reason, `高风险操作 ${readText(event.data.toolName)} 需人工审批`)
+    case 'approval_resolved': return `审核人 ${readText(event.data.decidedBy, 'admin')} · ${readText(event.data.decision)}`
     case 'assistant_message': return `第 ${event.step} 步生成答复`
-    case 'agent_completed': return `${readNumber(event.data.modelTurns)} 次模型调用 · ${readNumber(event.data.toolCallCount)} 次工具调用`
-    case 'agent_failed': return readText(event.data.message, 'Agent 运行失败。')
-    case 'agent_cancelled': return readText(event.data.message, 'Agent 运行已取消。')
+    case 'agent_completed':
+    case 'run_completed': return `${readNumber(event.data.modelTurns)} 次模型调用 · ${readNumber(event.data.toolCallCount)} 次工具调用`
+    case 'agent_failed':
+    case 'run_failed': return readText(event.data.message, 'Agent 运行失败。')
+    case 'agent_cancelled':
+    case 'run_cancelled': return readText(event.data.message, 'Agent 运行已取消。')
     case 'heartbeat': return '事件连接正常'
   }
 }
 
 function eventTone(event: AgentEvent): string {
-  if (event.type === 'agent_failed' || (event.type === 'tool_completed' && event.data.isError === true)) return 'is-error'
-  if (event.type === 'agent_completed' || event.type === 'assistant_message' || event.type === 'tool_completed') return 'is-success'
-  if (event.type === 'agent_cancelled') return 'is-muted'
+  if (event.type === 'agent_failed' || event.type === 'run_failed' || (event.type === 'tool_completed' && event.data.isError === true)) return 'is-error'
+  if (event.type === 'agent_completed' || event.type === 'run_completed' || event.type === 'assistant_message' || event.type === 'tool_completed' || event.type === 'approval_resolved') return 'is-success'
+  if (event.type === 'agent_cancelled' || event.type === 'run_cancelled') return 'is-muted'
   return 'is-active'
 }
 
@@ -2510,6 +2791,10 @@ function describeAgentError(code: string, fallback: string): string {
     AGENT_NETWORK_ERROR: '无法连接 Agent 接口，请检查后端服务。',
     NOT_FOUND: 'Agent 接口尚未开放，请检查后端 AGENT_ENABLED 和访问模式。',
     CLIENT_ABORTED: '本次运行已停止，可以重新运行同一任务。',
+    APPROVAL_EXPIRED: '该审批单已超时失效，请重新发起任务。',
+    APPROVAL_ALREADY_DECIDED: '该审批单已被处理，无需重复提交。',
+    VERSION_CONFLICT: '工作簿在等待审批期间已被更新，请基于最新版本重试。',
+    AGENT_SESSION_CONFLICT: '当前会话已有进行中或待审批任务，请先处理后再发起新任务。',
   }
   return messages[code] ?? (fallback || 'Agent 运行失败。')
 }
@@ -5287,5 +5572,214 @@ textarea:disabled {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.agent-status.is-waiting_approval .agent-status-dot {
+  background: var(--warning);
+  box-shadow: 0 0 8px var(--warning);
+}
+
+.agent-hitl-card {
+  max-width: 920px;
+  margin: 0 auto 20px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  background: var(--bg-surface);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.hitl-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hitl-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hitl-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.hitl-risk-badge.is-high {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.hitl-risk-badge.is-medium {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
+}
+
+.hitl-tool-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.hitl-step-tag,
+.hitl-expires-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.hitl-reason {
+  margin: 10px 0 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.hitl-args-section {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  padding: 10px 12px;
+}
+
+.hitl-args-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hitl-mode-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.hitl-args-preview,
+.hitl-args-editor {
+  width: 100%;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.hitl-args-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.hitl-args-editor {
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 8px;
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.hitl-reject-box {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hitl-reject-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hitl-reject-input {
+  width: 100%;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 0 10px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.hitl-error-text {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.hitl-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.hitl-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-xs);
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all var(--motion-fast) ease;
+}
+
+.hitl-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.hitl-btn.is-primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.hitl-btn.is-secondary {
+  background: var(--bg-surface-2);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.hitl-btn.is-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.hitl-btn.is-danger-outline {
+  background: transparent;
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.hitl-btn.is-ghost {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
 }
 </style>

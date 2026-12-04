@@ -8,6 +8,7 @@ export interface AgentSessionRuntime {
     agentProfile: AgentProfileId
     provider: AgentProviderId
     model: string
+    activeRunId?: string
     workbookId?: string
     workbookName?: string
     workbookRevision?: number
@@ -247,6 +248,7 @@ function toSessionListItem(row: DBAgentSession, messageCount: number): AgentSess
         agentProfile: isAgentProfileId(row.agentProfile) ? row.agentProfile : 'agent-v1',
         provider: isAgentProviderId(row.provider) ? row.provider : 'ollama',
         model: row.model,
+        activeRunId: row.activeRunId,
         workbookId: row.workbookId,
         workbookName: row.workbookName,
         workbookRevision: row.workbookRevision,

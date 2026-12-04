@@ -8,13 +8,19 @@ import { chromium, type Browser, type Page } from 'playwright'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.resolve(__dirname, '../dist')
 
-console.log('=== 开始执行 Agent HITL 审批流与刷新恢复 Playwright 验证 ===\n')
+console.log('=== 开始执行 Agent HITL 审批流与关键状态机回归 Playwright 验证 ===\n')
 
-async function setupHitlMocking(page: Page) {
+type ScenarioMode = 'hitl-edit' | 'cancel-running' | 'disconnect-then-approve' | 'retry-failed'
+
+async function setupMocking(page: Page, mode: ScenarioMode) {
+    let runCounter = 0
+    const createdRuns: Array<{ runId: string; idempotencyKey: string | null; agentTurnId?: string }> = []
     let approvalResolved = false
     let submittedDecision: string | null = null
     let submittedIdemKey: string | null = null
     let submittedMutatedArgs: Record<string, unknown> | null = null
+    let cancelRequested = false
+    let sseOpenCount = 0
 
     await page.route('**/api/**', async (route) => {
         const req = route.request()
@@ -77,16 +83,24 @@ async function setupHitlMocking(page: Page) {
         }
 
         if (url.endsWith('/api/agent/runs') && req.method() === 'POST') {
+            runCounter += 1
+            const runId = `run-${mode}-${runCounter}`
+            const body = JSON.parse(req.postData() || '{}') as { agentTurnId?: string; idempotencyKey?: string }
+            createdRuns.push({
+                runId,
+                idempotencyKey: req.headers()['idempotency-key'] ?? body.idempotencyKey ?? null,
+                agentTurnId: body.agentTurnId,
+            })
             return route.fulfill({
                 status: 202,
                 contentType: 'application/json',
                 body: JSON.stringify({
                     created: true,
                     run: {
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         runType: 'agent',
-                        sessionId: 'sess-ui-1',
-                        turnId: 'turn-ui-1',
+                        sessionId: `sess-${mode}`,
+                        turnId: body.agentTurnId || `turn-${runCounter}`,
                         status: 'queued',
                         provider: 'ollama',
                         model: 'qwen2.5:7b',
@@ -104,33 +118,42 @@ async function setupHitlMocking(page: Page) {
             })
         }
 
-        if (url.endsWith('/api/agent/runs/run-hitl-ui-1') && req.method() === 'GET') {
+        const runMatch = url.match(/\/api\/agent\/runs\/([^/]+)$/)
+        if (runMatch && req.method() === 'GET') {
+            const runId = decodeURIComponent(runMatch[1])
+            const isWaiting = (mode === 'hitl-edit' || mode === 'disconnect-then-approve') && !approvalResolved
+            const isRunning = mode === 'cancel-running' && !cancelRequested
             return route.fulfill({
                 status: 200,
                 contentType: 'application/json',
                 body: JSON.stringify({
                     run: {
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         runType: 'agent',
-                        sessionId: 'sess-ui-1',
-                        turnId: 'turn-ui-1',
-                        status: approvalResolved ? 'completed' : 'waiting_approval',
+                        sessionId: `sess-${mode}`,
+                        turnId: 'turn-1',
+                        status: isWaiting
+                            ? 'waiting_approval'
+                            : isRunning
+                                ? 'running'
+                                : mode === 'cancel-running'
+                                    ? 'cancelled'
+                                    : 'completed',
                         provider: 'ollama',
                         model: 'qwen2.5:7b',
-                        outputText: approvalResolved ? '已完成表格改参修改。' : '',
+                        outputText: approvalResolved ? '已完成审批续跑并落库。' : '',
                         lastSequence: approvalResolved ? 6 : 3,
                         errorCode: null,
                         errorMessage: null,
                         createdAt: '2026-12-04T06:00:00Z',
                         startedAt: '2026-12-04T06:00:01Z',
-                        finishedAt: approvalResolved ? '2026-12-04T06:00:05Z' : null,
+                        finishedAt: isWaiting || isRunning ? null : '2026-12-04T06:00:05Z',
                         cancelRequestedAt: null,
                     },
-                    pendingApproval: approvalResolved
-                        ? null
-                        : {
+                    pendingApproval: isWaiting
+                        ? {
                             approvalId: 'appr-ui-1',
-                            runId: 'run-hitl-ui-1',
+                            runId,
                             step: 1,
                             toolCallId: 'call-ui-1',
                             toolName: 'excel_mutate',
@@ -144,12 +167,45 @@ async function setupHitlMocking(page: Page) {
                             expiresAt: '2026-12-04T06:30:00Z',
                             createdAt: '2026-12-04T06:00:02Z',
                             reason: '该操作会修改目标工作簿数据，请确认参数。',
-                        },
+                        }
+                        : null,
                 }),
             })
         }
 
-        if (url.endsWith('/api/agent/runs/run-hitl-ui-1/approvals/appr-ui-1') && req.method() === 'POST') {
+        const cancelMatch = url.match(/\/api\/agent\/runs\/([^/]+)\/cancel$/)
+        if (cancelMatch && req.method() === 'POST') {
+            const runId = decodeURIComponent(cancelMatch[1])
+            cancelRequested = true
+            // 故意同步返回 status: 'running'，验证前端不会死锁在 cancelling，而是通过 SSE run_cancelled / 兜底完成
+            return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    run: {
+                        runId,
+                        runType: 'agent',
+                        sessionId: `sess-${mode}`,
+                        turnId: 'turn-1',
+                        status: 'running',
+                        provider: 'ollama',
+                        model: 'qwen2.5:7b',
+                        outputText: '',
+                        lastSequence: 2,
+                        errorCode: null,
+                        errorMessage: null,
+                        createdAt: '2026-12-04T06:00:00Z',
+                        startedAt: '2026-12-04T06:00:01Z',
+                        finishedAt: null,
+                        cancelRequestedAt: '2026-12-04T06:00:03Z',
+                    },
+                }),
+            })
+        }
+
+        const approveMatch = url.match(/\/api\/agent\/runs\/([^/]+)\/approvals\/([^/]+)$/)
+        if (approveMatch && req.method() === 'POST') {
+            const runId = decodeURIComponent(approveMatch[1])
             const body = JSON.parse(req.postData() || '{}') as {
                 decision: string
                 mutatedArguments?: Record<string, unknown>
@@ -167,7 +223,7 @@ async function setupHitlMocking(page: Page) {
                     idempotent: false,
                     approval: {
                         approvalId: 'appr-ui-1',
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         step: 1,
                         toolCallId: 'call-ui-1',
                         toolName: 'excel_mutate',
@@ -182,10 +238,10 @@ async function setupHitlMocking(page: Page) {
                         createdAt: '2026-12-04T06:00:02Z',
                     },
                     run: {
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         runType: 'agent',
-                        sessionId: 'sess-ui-1',
-                        turnId: 'turn-ui-1',
+                        sessionId: `sess-${mode}`,
+                        turnId: 'turn-1',
                         status: 'running',
                         provider: 'ollama',
                         model: 'qwen2.5:7b',
@@ -202,15 +258,145 @@ async function setupHitlMocking(page: Page) {
             })
         }
 
-        if (url.endsWith('/api/agent/runs/run-hitl-ui-1/events') && req.method() === 'GET') {
+        const eventsMatch = url.match(/\/api\/agent\/runs\/([^/]+)\/events$/)
+        if (eventsMatch && req.method() === 'GET') {
+            const runId = decodeURIComponent(eventsMatch[1])
             const afterSeq = Number(req.headers()['last-event-id'] ?? '0')
-            const events = [
+            sseOpenCount += 1
+
+            if (mode === 'cancel-running') {
+                // 等待 cancelRequested 变为 true（模拟长运行期间收到取消指令后推送 run_cancelled）
+                const waitStarted = Date.now()
+                while (!cancelRequested && Date.now() - waitStarted < 1500) {
+                    await new Promise(resolve => setTimeout(resolve, 40))
+                }
+                const events = [
+                    {
+                        id: 1,
+                        event: 'agent_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 1,
+                            type: 'agent_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                        },
+                    },
+                    {
+                        id: 2,
+                        event: 'model_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 2,
+                            type: 'model_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 1, model: 'qwen2.5:7b' },
+                        },
+                    },
+                    {
+                        id: 3,
+                        event: 'run_cancelled',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 3,
+                            type: 'run_cancelled',
+                            timestamp: '2026-12-04T06:00:03Z',
+                            data: { step: 1, code: 'CLIENT_ABORTED', message: '生成任务已由客户端取消。' },
+                        },
+                    },
+                ].filter(ev => ev.id > afterSeq)
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'text/event-stream; charset=utf-8',
+                    body: events.map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
+                })
+            }
+
+            if (mode === 'retry-failed') {
+                const isFirstAttempt = runCounter === 1
+                const events = isFirstAttempt
+                    ? [
+                        {
+                            id: 1,
+                            event: 'agent_started',
+                            data: {
+                                version: 1,
+                                runId,
+                                sequence: 1,
+                                type: 'agent_started',
+                                timestamp: '2026-12-04T06:00:01Z',
+                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                            },
+                        },
+                        {
+                            id: 2,
+                            event: 'run_failed',
+                            data: {
+                                version: 1,
+                                runId,
+                                sequence: 2,
+                                type: 'run_failed',
+                                timestamp: '2026-12-04T06:00:02Z',
+                                data: { step: 1, code: 'MODEL_TIMEOUT', message: '首次运行超时。' },
+                            },
+                        },
+                    ]
+                    : [
+                        {
+                            id: 1,
+                            event: 'agent_started',
+                            data: {
+                                version: 1,
+                                runId,
+                                sequence: 1,
+                                type: 'agent_started',
+                                timestamp: '2026-12-04T06:00:03Z',
+                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                            },
+                        },
+                        {
+                            id: 2,
+                            event: 'assistant_message',
+                            data: {
+                                version: 1,
+                                runId,
+                                sequence: 2,
+                                type: 'assistant_message',
+                                timestamp: '2026-12-04T06:00:04Z',
+                                data: { step: 1, content: '重试后执行成功。' },
+                            },
+                        },
+                        {
+                            id: 3,
+                            event: 'run_completed',
+                            data: {
+                                version: 1,
+                                runId,
+                                sequence: 3,
+                                type: 'run_completed',
+                                timestamp: '2026-12-04T06:00:05Z',
+                                data: { step: 1, finishReason: 'stop', modelTurns: 1, toolCallCount: 0 },
+                            },
+                        },
+                    ]
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'text/event-stream; charset=utf-8',
+                    body: events.filter(ev => ev.id > afterSeq).map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
+                })
+            }
+
+            // hitl-edit 或 disconnect-then-approve
+            const baseEvents = [
                 {
                     id: 1,
                     event: 'agent_started',
                     data: {
                         version: 1,
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         sequence: 1,
                         type: 'agent_started',
                         timestamp: '2026-12-04T06:00:01Z',
@@ -222,7 +408,7 @@ async function setupHitlMocking(page: Page) {
                     event: 'tool_started',
                     data: {
                         version: 1,
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         sequence: 2,
                         type: 'tool_started',
                         timestamp: '2026-12-04T06:00:02Z',
@@ -234,7 +420,7 @@ async function setupHitlMocking(page: Page) {
                     event: 'approval_required',
                     data: {
                         version: 1,
-                        runId: 'run-hitl-ui-1',
+                        runId,
                         sequence: 3,
                         type: 'approval_required',
                         timestamp: '2026-12-04T06:00:02Z',
@@ -257,11 +443,11 @@ async function setupHitlMocking(page: Page) {
                             event: 'approval_resolved',
                             data: {
                                 version: 1,
-                                runId: 'run-hitl-ui-1',
+                                runId,
                                 sequence: 4,
                                 type: 'approval_resolved',
                                 timestamp: '2026-12-04T06:00:03Z',
-                                data: { step: 1, approvalId: 'appr-ui-1', toolName: 'excel_mutate', decision: submittedDecision || 'EDITED', decidedBy: 'test-admin' },
+                                data: { step: 1, approvalId: 'appr-ui-1', toolName: 'excel_mutate', decision: submittedDecision || 'APPROVED', decidedBy: 'test-admin' },
                             },
                         },
                         {
@@ -269,11 +455,11 @@ async function setupHitlMocking(page: Page) {
                             event: 'assistant_message',
                             data: {
                                 version: 1,
-                                runId: 'run-hitl-ui-1',
+                                runId,
                                 sequence: 5,
                                 type: 'assistant_message',
                                 timestamp: '2026-12-04T06:00:04Z',
-                                data: { step: 2, content: '已完成表格改参修改。' },
+                                data: { step: 2, content: '已完成审批续跑并落库。' },
                             },
                         },
                         {
@@ -281,7 +467,7 @@ async function setupHitlMocking(page: Page) {
                             event: 'run_completed',
                             data: {
                                 version: 1,
-                                runId: 'run-hitl-ui-1',
+                                runId,
                                 sequence: 6,
                                 type: 'run_completed',
                                 timestamp: '2026-12-04T06:00:05Z',
@@ -292,14 +478,15 @@ async function setupHitlMocking(page: Page) {
                     : []),
             ].filter(ev => ev.id > afterSeq)
 
-            const sseBody = events
-                .map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`)
-                .join('')
+            // disconnect-then-approve 场景中，挂起态重连超过一次后故意返回 503 触发断流静默保活，测试审批后仍能补连完成
+            if (mode === 'disconnect-then-approve' && !approvalResolved && sseOpenCount > 1) {
+                return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temp disconnect' }) })
+            }
 
             return route.fulfill({
                 status: 200,
                 contentType: 'text/event-stream; charset=utf-8',
-                body: sseBody,
+                body: baseEvents.map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
             })
         }
 
@@ -307,8 +494,22 @@ async function setupHitlMocking(page: Page) {
     })
 
     return {
-        getResult: () => ({ approvalResolved, submittedDecision, submittedIdemKey, submittedMutatedArgs }),
+        getResult: () => ({
+            approvalResolved,
+            submittedDecision,
+            submittedIdemKey,
+            submittedMutatedArgs,
+            createdRuns,
+            sseOpenCount,
+        }),
     }
+}
+
+async function openAgentWorkspace(page: Page) {
+    const agentNavBtn = page.locator('button.rail-button:has-text("排障 Agent"), button:has-text("排障 Agent")').first()
+    await agentNavBtn.waitFor({ state: 'visible', timeout: 5000 })
+    await agentNavBtn.click()
+    await page.waitForSelector('textarea[aria-label="Agent 任务"]')
 }
 
 async function main() {
@@ -361,45 +562,145 @@ async function main() {
         }
         assert.ok(browser, '未检测到可用浏览器')
 
-        const context = await browser.newContext()
-        const page = await context.newPage()
-        const tracker = await setupHitlMocking(page)
+        // 场景 1：HITL 挂起 -> 页面刷新恢复 -> 修改参数提交审批 -> 完成
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            const tracker = await setupMocking(page, 'hitl-edit')
 
-        await page.goto(appUrl)
-        const openAgentWorkspace = async () => {
-            const agentNavBtn = page.locator('button.rail-button:has-text("排障 Agent"), button:has-text("排障 Agent")').first()
-            await agentNavBtn.waitFor({ state: 'visible', timeout: 5000 })
-            await agentNavBtn.click()
-            await page.waitForSelector('textarea[aria-label="Agent 任务"]')
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '把明细金额翻倍')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-hitl-card')
+
+            const badgeText = await page.textContent('.hitl-risk-badge')
+            assert.ok(badgeText?.includes('高风险审批'), `expected high risk badge, got ${badgeText}`)
+
+            await page.reload()
+            await openAgentWorkspace(page)
+            await page.waitForSelector('.agent-hitl-card')
+
+            await page.click('.agent-hitl-card button:has-text("修改参数")')
+            await page.fill('textarea[aria-label="修改工具参数 JSON"]', JSON.stringify({ sheetName: '明细', factor: 3 }, null, 2))
+            await page.click('.agent-hitl-card button:has-text("确认改参并执行")')
+
+            await page.waitForSelector('.agent-message.is-assistant:has-text("已完成审批续跑并落库。")')
+            const res = tracker.getResult()
+            assert.equal(res.approvalResolved, true)
+            assert.equal(res.submittedDecision, 'EDITED')
+            assert.ok(res.submittedIdemKey, 'approval request should carry Idempotency-Key')
+            assert.deepEqual(res.submittedMutatedArgs, { sheetName: '明细', factor: 3 })
+            await context.close()
+            console.log('✓ 场景 1 通过: 审批卡片、刷新恢复与 EDITED 改参续跑')
         }
-        await openAgentWorkspace()
 
-        // 1. 提交任务 -> 触发高危挂起 -> 展示 HITL 审批卡片
-        await page.fill('textarea[aria-label="Agent 任务"]', '把明细金额翻倍')
-        await page.click('button[aria-label="运行任务"]')
-        await page.waitForSelector('.agent-hitl-card')
+        // 场景 2：取消运行中任务（POST /cancel 同步返回 running）不卡死在 cancelling
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            await setupMocking(page, 'cancel-running')
 
-        const badgeText = await page.textContent('.hitl-risk-badge')
-        assert.ok(badgeText?.includes('高风险审批'), `expected high risk badge, got ${badgeText}`)
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
 
-        // 2. 模拟页面刷新：重新打开 Agent 工作区，应自动恢复 activeRunId 并展示审批卡片
-        await page.reload()
-        await openAgentWorkspace()
-        await page.waitForSelector('.agent-hitl-card')
+            await page.fill('textarea[aria-label="Agent 任务"]', '长时间分析任务')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('button[aria-label="停止运行"]')
+            await page.click('button[aria-label="停止运行"]')
 
-        // 3. 点击“修改参数”，改参为 factor: 3，提交审批并完成运行
-        await page.click('.agent-hitl-card button:has-text("修改参数")')
-        await page.fill('textarea[aria-label="修改工具参数 JSON"]', JSON.stringify({ sheetName: '明细', factor: 3 }, null, 2))
-        await page.click('.agent-hitl-card button:has-text("确认改参并执行")')
+            await page.waitForSelector('.agent-run-message.is-cancelled')
+            const textareaDisabled = await page.isDisabled('textarea[aria-label="Agent 任务"]')
+            assert.equal(textareaDisabled, false, 'textarea should be re-enabled after cancellation')
 
-        await page.waitForSelector('.agent-message.is-assistant:has-text("已完成表格改参修改。")')
-        const res = tracker.getResult()
-        assert.equal(res.approvalResolved, true)
-        assert.equal(res.submittedDecision, 'EDITED')
-        assert.ok(res.submittedIdemKey, 'approval request should carry Idempotency-Key')
-        assert.deepEqual(res.submittedMutatedArgs, { sheetName: '明细', factor: 3 })
+            const activeRunIdAfterCancel = await page.evaluate(async () => {
+                return new Promise<string | undefined>((resolve, reject) => {
+                    const req = indexedDB.open('ai-chat-db')
+                    req.onerror = () => reject(req.error)
+                    req.onsuccess = () => {
+                        const tx = req.result.transaction(['agentSessions'], 'readonly')
+                        const allReq = tx.objectStore('agentSessions').getAll()
+                        allReq.onsuccess = () => resolve((allReq.result[0] as { activeRunId?: string } | undefined)?.activeRunId)
+                    }
+                })
+            })
+            assert.equal(activeRunIdAfterCancel, undefined, 'activeRunId should be cleared after cancel')
+            await context.close()
+            console.log('✓ 场景 2 通过: 运行中任务取消不死锁，状态机和输入框恢复正常')
+        }
 
-        console.log('✅ Agent HITL 审批卡片、刷新恢复、改参续跑端到端 UI 验证通过！')
+        // 场景 3：waiting_approval 长等待期间 SSE 断流保活，提交审批后补连 SSE 并持久化刷新不丢
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            const tracker = await setupMocking(page, 'disconnect-then-approve')
+
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '挂起断连后审批恢复')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-hitl-card')
+
+            // 等待全部重连次数耗尽静默退出后，确认审批卡片依然存在且状态未变为 failed
+            const waitDeadline = Date.now() + 18_000
+            while (tracker.getResult().sseOpenCount < 6 && Date.now() < waitDeadline) {
+                await page.waitForTimeout(200)
+            }
+            await page.waitForTimeout(200)
+            assert.ok(tracker.getResult().sseOpenCount >= 6, `expected SSE reconnect attempts to exhaust, got ${tracker.getResult().sseOpenCount}`)
+            assert.equal(await page.locator('.agent-hitl-card').count(), 1, 'HITL card must remain visible after SSE disconnect')
+            assert.equal(await page.locator('.agent-run-message.is-error').count(), 0, 'run must not transition to failed while waiting_approval')
+
+            await page.click('.agent-hitl-card button:has-text("批准执行")')
+            await page.waitForSelector('.agent-message.is-assistant:has-text("已完成审批续跑并落库。")')
+
+            await page.reload()
+            await openAgentWorkspace(page)
+            await page.waitForSelector('.agent-message.is-assistant:has-text("已完成审批续跑并落库。")')
+
+            const activeRunAfterReload = await page.evaluate(async () => {
+                return new Promise<string | undefined>((resolve, reject) => {
+                    const req = indexedDB.open('ai-chat-db')
+                    req.onerror = () => reject(req.error)
+                    req.onsuccess = () => {
+                        const tx = req.result.transaction(['agentSessions'], 'readonly')
+                        const allReq = tx.objectStore('agentSessions').getAll()
+                        allReq.onsuccess = () => resolve((allReq.result[0] as { activeRunId?: string } | undefined)?.activeRunId)
+                    }
+                })
+            })
+            assert.equal(activeRunAfterReload, undefined, 'activeRunId should be cleared after terminal persistence')
+            await context.close()
+            console.log('✓ 场景 3 通过: 挂起断流保活审批卡片、submitApproval 补连 SSE 及完整落库')
+        }
+
+        // 场景 4：失败后点击「重新运行」刷新 agentTurnId 与 Idempotency-Key
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            const tracker = await setupMocking(page, 'retry-failed')
+
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '首次失败再重试')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-run-message.is-error')
+
+            await page.click('.agent-run-message.is-error button:has-text("重新运行")')
+            await page.waitForSelector('.agent-message.is-assistant:has-text("重试后执行成功。")')
+
+            const runs = tracker.getResult().createdRuns
+            assert.equal(runs.length, 2, `expected 2 POST /api/agent/runs requests, got ${runs.length}`)
+            assert.notEqual(runs[0]?.idempotencyKey, runs[1]?.idempotencyKey, 'retry must refresh Idempotency-Key')
+            assert.notEqual(runs[0]?.agentTurnId, runs[1]?.agentTurnId, 'retry must refresh agentTurnId')
+            await context.close()
+            console.log('✓ 场景 4 通过: 失败后点击重新运行生成全新幂等键')
+        }
+
+        console.log('\n✅ Agent HITL 审批流与关键状态机回归 Playwright 验证全部通过！')
     } finally {
         await browser?.close().catch(() => undefined)
         server.close()

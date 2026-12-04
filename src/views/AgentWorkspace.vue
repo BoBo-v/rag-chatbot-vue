@@ -2090,15 +2090,55 @@ function truncateAgentContextContent(content: string): string {
   return `${content.slice(0, headChars)}${marker}${content.slice(-Math.floor(retainedChars / 2))}`
 }
 
+interface ActiveRunTracking {
+  runId: string
+  sessionId: string | null
+  request: AgentRunRequest
+  finalized: boolean
+}
+
+const activeRunTracking = ref<ActiveRunTracking | null>(null)
+
+watch(
+  () => [agent.status.value, agent.agentRunId.value] as const,
+  ([nextStatus, nextRunId]) => {
+    if (!['completed', 'failed', 'cancelled'].includes(nextStatus)) return
+    const tracking = activeRunTracking.value
+    if (!tracking || tracking.finalized) return
+    if (nextRunId && tracking.runId && tracking.runId !== nextRunId) return
+    if (tracking.sessionId && activeSessionId.value !== tracking.sessionId) return
+    tracking.finalized = true
+    void finalizeAgentRunOutcome(tracking.request, tracking.sessionId)
+  },
+  { flush: 'post' },
+)
+
 async function retryLastTask(): Promise<void> {
   if (!lastRequest.value || agent.isBusy.value) return
-  await executeRequest(lastRequest.value)
+  const nextRequest: AgentRunRequest = {
+    ...lastRequest.value,
+    agentTurnId: crypto.randomUUID(),
+    idempotencyKey: undefined,
+    ...(isExcelProfile.value && attachedWorkbook.value ? {
+      workbookId: attachedWorkbook.value.workbookId,
+      baseRevision: attachedWorkbook.value.revision,
+    } : {}),
+  }
+  lastRequest.value = nextRequest
+  await executeRequest(nextRequest)
 }
 
 async function executeRequest(request: AgentRunRequest): Promise<void> {
   const targetSessionId = activeSessionId.value
+  activeRunTracking.value = null
   await agent.run(request, accessKey.value, {
     onRunCreated: async (runId) => {
+      activeRunTracking.value = {
+        runId,
+        sessionId: targetSessionId,
+        request,
+        finalized: false,
+      }
       if (targetSessionId) {
         await db.agentSessions.update(targetSessionId, {
           activeRunId: runId,
@@ -2107,7 +2147,18 @@ async function executeRequest(request: AgentRunRequest): Promise<void> {
       }
     },
   })
-  await finalizeAgentRunOutcome(request, targetSessionId)
+  // 若建单阶段即失败（尚未拿到 runId），走一次性前置失败收尾；已建单任务由终态 watcher 统一收口
+  const settledTracking = activeRunTracking.value as ActiveRunTracking | null
+  if (!settledTracking && ['completed', 'failed', 'cancelled'].includes(agent.status.value)) {
+    await finalizeAgentRunOutcome(request, targetSessionId)
+  } else if (
+    settledTracking
+    && !settledTracking.finalized
+    && ['completed', 'failed', 'cancelled'].includes(agent.status.value)
+  ) {
+    settledTracking.finalized = true
+    await finalizeAgentRunOutcome(settledTracking.request, settledTracking.sessionId)
+  }
 }
 
 async function finalizeAgentRunOutcome(
@@ -2132,7 +2183,14 @@ async function finalizeAgentRunOutcome(
     executionSnapshot = agent.exportSnapshot()
   }
 
-  if (agent.status.value === 'completed' && agent.answer.value.trim()) {
+  const currentRunId = agent.agentRunId.value
+  const alreadyPersisted = Boolean(
+    currentRunId
+    && messages.value.some(m => m.role === 'assistant' && m.execution?.agentRunId === currentRunId),
+  )
+
+  if (agent.status.value === 'completed') {
+    const finalAnswer = agent.answer.value.trim() || '任务已完成。'
     const summary = agent.summary.value
     if (summary?.workbookId && attachedWorkbook.value?.workbookId) {
       if (summary.workbookId !== attachedWorkbook.value.workbookId) {
@@ -2187,11 +2245,13 @@ async function finalizeAgentRunOutcome(
       }
     }
 
-    const actionOptions = resolveActionOptions(executionSnapshot?.events, agent.answer.value)
+    if (alreadyPersisted) return
+
+    const actionOptions = resolveActionOptions(executionSnapshot?.events, finalAnswer)
     if (actionOptions && actionOptions.length > 0) {
       activeConflictDecision.value = {
         title: '跨表操作冲突确认（需用户确认是否允许写入）',
-        reason: extractConflictReason(agent.answer.value),
+        reason: extractConflictReason(finalAnswer),
         options: actionOptions,
       }
       isConflictModalOpen.value = true
@@ -2201,11 +2261,11 @@ async function finalizeAgentRunOutcome(
     const assistantMessage: WorkspaceMessage = {
       id: assistantMessageId,
       role: 'assistant',
-      content: agent.answer.value,
+      content: finalAnswer,
       renderedContent: renderContent({
         id: assistantMessageId,
         role: 'assistant',
-        content: agent.answer.value,
+        content: finalAnswer,
         status: 'done',
       } as Message),
       createdAt: Date.now(),
@@ -2217,6 +2277,12 @@ async function finalizeAgentRunOutcome(
     selectedExecutionMessageId.value = assistantMessageId
     await persistAgentAssistantMessage(request, assistantMessage)
   } else if (agent.status.value === 'failed' || agent.status.value === 'cancelled') {
+    if (agent.errorCode.value === 'AGENT_UNAUTHORIZED') {
+      showAccessKey.value = true
+      await nextTick()
+      accessKeyInput.value?.focus()
+    }
+
     if (executionSnapshot?.events) {
       for (const ev of executionSnapshot.events) {
         if (ev.type === 'tool_completed' && ev.data && isRecord(ev.data.metadata)) {
@@ -2230,6 +2296,8 @@ async function finalizeAgentRunOutcome(
         }
       }
     }
+
+    if (alreadyPersisted) return
 
     const fallbackText = agent.answer.value.trim()
       ? agent.answer.value
@@ -2263,14 +2331,11 @@ async function finalizeAgentRunOutcome(
     messages.value.push(assistantMessage)
     selectedExecutionMessageId.value = assistantMessageId
     await persistAgentAssistantMessage(request, assistantMessage)
-  } else if (agent.errorCode.value === 'AGENT_UNAUTHORIZED') {
-    showAccessKey.value = true
-    await nextTick()
-    accessKeyInput.value?.focus()
   }
 }
 
 function resetWorkspaceState(): void {
+  activeRunTracking.value = null
   activeSessionId.value = null
   messages.value = []
   selectedExecutionMessageId.value = null
@@ -2393,6 +2458,7 @@ async function openAgentSession(
   selectedExecutionMessageId.value = lastExecMsg?.id ?? null
   lastRequest.value = null
   restoreAgentDraft(session.id)
+  activeRunTracking.value = null
   agent.reset()
   selectedProfile.value = session.agentProfile || 'agent-v1'
   attachedWorkbook.value = null
@@ -2419,10 +2485,6 @@ async function resumeSessionActiveRun(
   runId: string,
   switchSeq: number,
 ): Promise<void> {
-  await agent.attachExistingRun(runId, accessKey.value)
-  if (switchSeq !== sessionSwitchSeq || activeSessionId.value !== session.id) return
-  if (!['completed', 'failed', 'cancelled'].includes(agent.status.value)) return
-
   const syntheticRequest: AgentRunRequest = {
     agentProfile: session.agentProfile,
     provider: session.provider,
@@ -2431,7 +2493,23 @@ async function resumeSessionActiveRun(
     messages: [],
     ...(session.workbookId ? { workbookId: session.workbookId, baseRevision: session.workbookRevision } : {}),
   }
-  await finalizeAgentRunOutcome(syntheticRequest, session.id)
+  activeRunTracking.value = {
+    runId,
+    sessionId: session.id,
+    request: syntheticRequest,
+    finalized: false,
+  }
+  await agent.attachExistingRun(runId, accessKey.value)
+  if (switchSeq !== sessionSwitchSeq || activeSessionId.value !== session.id) return
+  if (
+    activeRunTracking.value
+    && activeRunTracking.value.runId === runId
+    && !activeRunTracking.value.finalized
+    && ['completed', 'failed', 'cancelled'].includes(agent.status.value)
+  ) {
+    activeRunTracking.value.finalized = true
+    await finalizeAgentRunOutcome(syntheticRequest, session.id)
+  }
 }
 
 async function removeAgentSession(session: AgentSessionListItem): Promise<void> {

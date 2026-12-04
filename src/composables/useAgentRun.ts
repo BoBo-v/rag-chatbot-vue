@@ -10,6 +10,7 @@ import {
     type AgentApprovalSnapshot,
     type AgentEvent,
     type AgentRunRequest,
+    type AgentRunSnapshot,
     type AgentUsage,
 } from '../services/agent'
 
@@ -49,6 +50,7 @@ export interface SubmitApprovalOptions {
 }
 
 const maxReconnectAttempts = 5
+const cancelFallbackTimeoutMs = 3000
 
 export function useAgentRun() {
     const status = ref<AgentRunStatus>('idle')
@@ -73,6 +75,7 @@ export function useAgentRun() {
     let activeAccessKey = ''
     let currentApprovalIdemKey = ''
     let activeStreamRunId = ''
+    let cancelFallbackTimer: ReturnType<typeof setTimeout> | null = null
 
     const isRunning = computed(() => [
         'connecting',
@@ -122,7 +125,9 @@ export function useAgentRun() {
         } finally {
             if (generation === runGeneration) {
                 activeStreamRunId = ''
-                controller.value = null
+                if (controller.value === activeController) {
+                    controller.value = null
+                }
             }
         }
     }
@@ -156,7 +161,9 @@ export function useAgentRun() {
         } finally {
             if (generation === runGeneration) {
                 activeStreamRunId = ''
-                controller.value = null
+                if (controller.value === activeController) {
+                    controller.value = null
+                }
             }
         }
     }
@@ -189,7 +196,7 @@ export function useAgentRun() {
             pendingApproval.value = null
             status.value = result.run.status === 'waiting_approval' ? 'waiting_approval' : 'running'
 
-            // 若当前页面未挂着该 Run 的 SSE 流（例如刷新重连后），主动续接 SSE 流直至终态
+            // 若 SSE 此前在挂起期间因达到重连上限而静默退出，提交审批后主动补连 SSE 直至终态
             if (!terminalReceived && activeStreamRunId !== currentRunId) {
                 const generation = runGeneration
                 const activeController = new AbortController()
@@ -199,7 +206,9 @@ export function useAgentRun() {
                     .finally(() => {
                         if (generation === runGeneration) {
                             activeStreamRunId = ''
-                            controller.value = null
+                            if (controller.value === activeController) {
+                                controller.value = null
+                            }
                         }
                     })
             }
@@ -232,11 +241,13 @@ export function useAgentRun() {
                     signal: activeController.signal,
                     onHeartbeat: () => {
                         if (generation === runGeneration) {
+                            attempt = 0
                             lastHeartbeatAt.value = new Date().toISOString()
                         }
                     },
                     onEvent: event => {
                         if (generation !== runGeneration || terminalReceived) return
+                        attempt = 0
                         applyEvent(event)
                     },
                 })
@@ -244,11 +255,79 @@ export function useAgentRun() {
             } catch (error) {
                 if (generation !== runGeneration || terminalReceived) return
                 if (error instanceof AgentClientError && error.code === 'CLIENT_ABORTED') {
+                    if (status.value === 'cancelling' && !terminalReceived) {
+                        clearCancelFallbackTimer()
+                        pendingApproval.value = null
+                        errorCode.value = 'CLIENT_ABORTED'
+                        errorMessage.value = 'Agent 运行已取消。'
+                        status.value = 'cancelled'
+                        terminalReceived = true
+                    }
                     return
                 }
                 if (error instanceof AgentClientError && (error.status === 401 || error.status === 403 || error.status === 404)) {
                     throw error
                 }
+
+                // 处于 waiting_approval 长等待期间断流时，先核对后端真实状态，绝不误销毁审批卡片
+                if (status.value === 'waiting_approval') {
+                    let snapshot: Awaited<ReturnType<typeof getPersistentAgentRun>> | null = null
+                    try {
+                        snapshot = await getPersistentAgentRun(runId, {
+                            accessKey,
+                            signal: activeController.signal,
+                        })
+                    } catch (snapError) {
+                        if (snapError instanceof AgentClientError && snapError.code === 'CLIENT_ABORTED') {
+                            return
+                        }
+                    }
+                    if (generation !== runGeneration || terminalReceived) return
+
+                    if (snapshot) {
+                        if (snapshot.run.status === 'waiting_approval') {
+                            if (snapshot.pendingApproval) {
+                                setPendingApproval(snapshot.pendingApproval)
+                            }
+                            if (attempt >= maxReconnectAttempts) {
+                                activeStreamRunId = ''
+                                return
+                            }
+                            attempt += 1
+                            const delayMs = Math.min(4000, 500 * (2 ** (attempt - 1)))
+                            await waitWithSignal(delayMs, activeController.signal)
+                            continue
+                        }
+
+                        if (['completed', 'failed', 'cancelled'].includes(snapshot.run.status)) {
+                            if (snapshot.run.lastSequence > lastSequence.value) {
+                                try {
+                                    await streamPersistentAgentRunEvents(runId, {
+                                        accessKey,
+                                        afterSequence: lastSequence.value,
+                                        signal: activeController.signal,
+                                        onEvent: event => {
+                                            if (generation !== runGeneration || terminalReceived) return
+                                            applyEvent(event)
+                                        },
+                                    })
+                                } catch {
+                                    // 若事件补拉失败，下面按快照终态直接收敛
+                                }
+                            }
+                            if (generation !== runGeneration || terminalReceived) return
+                            applyTerminalSnapshot(snapshot.run)
+                            return
+                        }
+
+                        pendingApproval.value = null
+                        status.value = snapshot.run.status === 'queued' ? 'queued' : 'running'
+                    } else if (attempt >= maxReconnectAttempts) {
+                        activeStreamRunId = ''
+                        return
+                    }
+                }
+
                 if (attempt >= maxReconnectAttempts) {
                     throw error
                 }
@@ -259,43 +338,128 @@ export function useAgentRun() {
         }
     }
 
+    function applyTerminalSnapshot(runSnap: AgentRunSnapshot): void {
+        clearCancelFallbackTimer()
+        pendingApproval.value = null
+        if (runSnap.outputText) {
+            answer.value = runSnap.outputText
+        }
+        if (runSnap.status === 'completed') {
+            status.value = 'completed'
+        } else if (runSnap.status === 'cancelled') {
+            errorCode.value = runSnap.errorCode || 'CLIENT_ABORTED'
+            errorMessage.value = runSnap.errorMessage || 'Agent 运行已取消。'
+            status.value = 'cancelled'
+        } else {
+            errorCode.value = runSnap.errorCode || 'AGENT_FAILED'
+            errorMessage.value = runSnap.errorMessage || 'Agent 运行失败。'
+            status.value = 'failed'
+        }
+        terminalReceived = true
+    }
+
     function handleStreamFailure(error: unknown, generation: number): void {
         if (generation !== runGeneration || terminalReceived) return
+        clearCancelFallbackTimer()
         const clientError = error instanceof AgentClientError
             ? error
             : new AgentClientError('AGENT_CLIENT_ERROR', error instanceof Error ? error.message : 'Agent 运行失败。')
-        if (clientError.code === 'CLIENT_ABORTED' && status.value !== 'cancelling') {
+        if (clientError.code === 'CLIENT_ABORTED') {
+            if (status.value === 'cancelling') {
+                pendingApproval.value = null
+                errorCode.value = 'CLIENT_ABORTED'
+                errorMessage.value = 'Agent 运行已取消。'
+                status.value = 'cancelled'
+                terminalReceived = true
+            }
             return
         }
         errorCode.value = clientError.code
         errorMessage.value = clientError.message
-        status.value = clientError.code === 'CLIENT_ABORTED' ? 'cancelled' : 'failed'
+        status.value = 'failed'
         pendingApproval.value = null
         terminalReceived = true
     }
 
     async function cancel(): Promise<void> {
         if (terminalReceived) return
+        const targetGeneration = runGeneration
         const currentRunId = agentRunId.value
         status.value = 'cancelling'
-        if (currentRunId) {
-            try {
-                const updated = await cancelPersistentAgentRun(currentRunId, { accessKey: activeAccessKey })
-                if (updated.status === 'cancelled') {
-                    pendingApproval.value = null
-                    errorCode.value = updated.errorCode || 'CLIENT_ABORTED'
-                    errorMessage.value = updated.errorMessage || 'Agent 运行已取消。'
-                    status.value = 'cancelled'
-                    terminalReceived = true
-                }
-            } catch {
-                // Fall back to aborting local stream when backend cancel fails or already settled.
-            }
+
+        if (!currentRunId) {
+            controller.value?.abort()
+            pendingApproval.value = null
+            errorCode.value = 'CLIENT_ABORTED'
+            errorMessage.value = 'Agent 请求已取消。'
+            status.value = 'cancelled'
+            terminalReceived = true
+            return
         }
-        controller.value?.abort()
+
+        try {
+            const updated = await cancelPersistentAgentRun(currentRunId, { accessKey: activeAccessKey })
+            if (targetGeneration !== runGeneration || terminalReceived) return
+
+            if (updated.status === 'cancelled') {
+                clearCancelFallbackTimer()
+                pendingApproval.value = null
+                errorCode.value = updated.errorCode || 'CLIENT_ABORTED'
+                errorMessage.value = updated.errorMessage || 'Agent 运行已取消。'
+                status.value = 'cancelled'
+                terminalReceived = true
+                controller.value?.abort()
+                return
+            }
+
+            // 后端任务仍在运行并将在收尾后推送 run_cancelled：保留 SSE 订阅等待终态，同时加 3s 兜底定时器
+            if (!controller.value || activeStreamRunId !== currentRunId) {
+                const activeController = new AbortController()
+                controller.value = activeController
+                void streamWithReconnect(currentRunId, activeAccessKey, targetGeneration, activeController)
+                    .catch(error => handleStreamFailure(error, targetGeneration))
+                    .finally(() => {
+                        if (targetGeneration === runGeneration) {
+                            activeStreamRunId = ''
+                            if (controller.value === activeController) {
+                                controller.value = null
+                            }
+                        }
+                    })
+            }
+
+            clearCancelFallbackTimer()
+            cancelFallbackTimer = setTimeout(() => {
+                cancelFallbackTimer = null
+                if (targetGeneration !== runGeneration || terminalReceived) return
+                pendingApproval.value = null
+                errorCode.value = 'CLIENT_ABORTED'
+                errorMessage.value = 'Agent 运行已取消。'
+                status.value = 'cancelled'
+                terminalReceived = true
+                controller.value?.abort()
+            }, cancelFallbackTimeoutMs)
+        } catch {
+            if (targetGeneration !== runGeneration || terminalReceived) return
+            clearCancelFallbackTimer()
+            pendingApproval.value = null
+            errorCode.value = 'CLIENT_ABORTED'
+            errorMessage.value = 'Agent 运行已取消。'
+            status.value = 'cancelled'
+            terminalReceived = true
+            controller.value?.abort()
+        }
+    }
+
+    function clearCancelFallbackTimer(): void {
+        if (cancelFallbackTimer) {
+            clearTimeout(cancelFallbackTimer)
+            cancelFallbackTimer = null
+        }
     }
 
     function disconnectStream(): void {
+        clearCancelFallbackTimer()
         activeStreamRunId = ''
         controller.value?.abort()
         controller.value = null
@@ -328,20 +492,30 @@ export function useAgentRun() {
                 if (typeof event.data?.maxModelTurns === 'number') {
                     maxModelTurns.value = event.data.maxModelTurns
                 }
-                status.value = 'running'
+                if (status.value !== 'cancelling') {
+                    status.value = 'running'
+                }
                 break
             case 'model_started':
             case 'model_completed':
-                status.value = 'running'
+                if (status.value !== 'cancelling') {
+                    status.value = 'running'
+                }
                 break
             case 'agent_queued':
-                status.value = 'queued'
+                if (status.value !== 'cancelling') {
+                    status.value = 'queued'
+                }
                 break
             case 'tool_started':
-                status.value = 'using_tool'
+                if (status.value !== 'cancelling') {
+                    status.value = 'using_tool'
+                }
                 break
             case 'tool_completed':
-                status.value = 'running'
+                if (status.value !== 'cancelling') {
+                    status.value = 'running'
+                }
                 break
             case 'approval_required': {
                 const approvalId = readString(event.data.approvalId)
@@ -375,7 +549,9 @@ export function useAgentRun() {
                 pendingApproval.value = null
                 currentApprovalIdemKey = ''
                 approvalError.value = ''
-                status.value = 'running'
+                if (status.value !== 'cancelling') {
+                    status.value = 'running'
+                }
                 break
             case 'assistant_message':
                 answer.value = readString(event.data.content)
@@ -385,6 +561,7 @@ export function useAgentRun() {
                 break
             case 'agent_completed':
             case 'run_completed':
+                clearCancelFallbackTimer()
                 summary.value = {
                     finishReason: readString(event.data.finishReason, 'unknown'),
                     modelTurns: readNumber(event.data.modelTurns),
@@ -402,6 +579,7 @@ export function useAgentRun() {
                 break
             case 'agent_failed':
             case 'run_failed':
+                clearCancelFallbackTimer()
                 errorCode.value = readString(event.data.code, readString(event.data.errorCode, 'AGENT_FAILED'))
                 errorMessage.value = readString(event.data.message, 'Agent 运行失败。')
                 pendingApproval.value = null
@@ -410,6 +588,7 @@ export function useAgentRun() {
                 break
             case 'agent_cancelled':
             case 'run_cancelled':
+                clearCancelFallbackTimer()
                 errorCode.value = readString(event.data.code, 'CLIENT_ABORTED')
                 errorMessage.value = readString(event.data.message, 'Agent 请求已取消。')
                 pendingApproval.value = null
@@ -420,6 +599,7 @@ export function useAgentRun() {
     }
 
     function resetRunState(): void {
+        clearCancelFallbackTimer()
         terminalReceived = false
         activeStreamRunId = ''
         currentApprovalIdemKey = ''

@@ -10,7 +10,7 @@ const distDir = path.resolve(__dirname, '../dist')
 
 console.log('=== 开始执行 Agent HITL 审批流与关键状态机回归 Playwright 验证 ===\n')
 
-type ScenarioMode = 'hitl-edit' | 'cancel-running' | 'disconnect-then-approve' | 'retry-failed'
+type ScenarioMode = 'hitl-edit' | 'cancel-running' | 'disconnect-then-approve' | 'retry-failed' | 'streaming-multi-turn'
 
 async function setupMocking(page: Page, mode: ScenarioMode) {
     let runCounter = 0
@@ -312,6 +312,136 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                     status: 200,
                     contentType: 'text/event-stream; charset=utf-8',
                     body: events.map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
+                })
+            }
+
+            if (mode === 'streaming-multi-turn') {
+                const events = [
+                    {
+                        id: 1,
+                        event: 'agent_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 1,
+                            type: 'agent_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                        },
+                    },
+                    {
+                        id: 2,
+                        event: 'model_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 2,
+                            type: 'model_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 1, model: 'qwen2.5:7b' },
+                        },
+                    },
+                    {
+                        id: 3,
+                        event: 'text_delta',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 3,
+                            type: 'text_delta',
+                            timestamp: '2026-12-04T06:00:02Z',
+                            data: { step: 1, content: '正在查询...' },
+                        },
+                    },
+                    {
+                        id: 4,
+                        event: 'tool_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 4,
+                            type: 'tool_started',
+                            timestamp: '2026-12-04T06:00:02Z',
+                            data: { step: 1, toolCallId: 'call-calc-1', name: 'calculator', ordinal: 1 },
+                        },
+                    },
+                    {
+                        id: 5,
+                        event: 'tool_completed',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 5,
+                            type: 'tool_completed',
+                            timestamp: '2026-12-04T06:00:03Z',
+                            data: { step: 1, toolCallId: 'call-calc-1', name: 'calculator', isError: false, durationMs: 12 },
+                        },
+                    },
+                    {
+                        id: 6,
+                        event: 'model_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 6,
+                            type: 'model_started',
+                            timestamp: '2026-12-04T06:00:03Z',
+                            data: { step: 2, model: 'qwen2.5:7b' },
+                        },
+                    },
+                    {
+                        id: 7,
+                        event: 'text_delta',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 7,
+                            type: 'text_delta',
+                            timestamp: '2026-12-04T06:00:04Z',
+                            data: { step: 2, content: '最终' },
+                        },
+                    },
+                    {
+                        id: 8,
+                        event: 'text_delta',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 8,
+                            type: 'text_delta',
+                            timestamp: '2026-12-04T06:00:04Z',
+                            data: { step: 2, content: '结论' },
+                        },
+                    },
+                    {
+                        id: 9,
+                        event: 'assistant_message',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 9,
+                            type: 'assistant_message',
+                            timestamp: '2026-12-04T06:00:05Z',
+                            data: { step: 2, content: '最终结论' },
+                        },
+                    },
+                    {
+                        id: 10,
+                        event: 'run_completed',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 10,
+                            type: 'run_completed',
+                            timestamp: '2026-12-04T06:00:05Z',
+                            data: { step: 2, finishReason: 'stop', modelTurns: 2, toolCallCount: 1 },
+                        },
+                    },
+                ]
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'text/event-stream; charset=utf-8',
+                    body: events.filter(ev => ev.id > afterSeq).map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
                 })
             }
 
@@ -698,6 +828,29 @@ async function main() {
             assert.notEqual(runs[0]?.agentTurnId, runs[1]?.agentTurnId, 'retry must refresh agentTurnId')
             await context.close()
             console.log('✓ 场景 4 通过: 失败后点击重新运行生成全新幂等键')
+        }
+
+        // 场景 5：多轮流式 text_delta 消费、model_started 清空草稿防粘连、时间轴不刷屏
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            await setupMocking(page, 'streaming-multi-turn')
+
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '两轮流式防粘连测试')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-message.is-assistant:has-text("最终结论")')
+
+            const assistantText = await page.textContent('.agent-message.is-assistant:last-of-type .agent-markdown-bubble')
+            assert.ok(assistantText?.includes('最终结论'), `expected final answer, got ${assistantText}`)
+            assert.ok(!assistantText?.includes('正在查询'), `step 1 transition text must not stick to final answer: ${assistantText}`)
+
+            const activityText = await page.textContent('.agent-activity-list')
+            assert.ok(!activityText?.includes('正在生成答复'), `timeline must filter out text_delta cards: ${activityText}`)
+            await context.close()
+            console.log('✓ 场景 5 通过: 多轮 text_delta 流式消费、防过渡文案粘连与时间轴过滤')
         }
 
         console.log('\n✅ Agent HITL 审批流与关键状态机回归 Playwright 验证全部通过！')

@@ -432,6 +432,12 @@
               <LoaderCircle :size="16" class="spinning" />
             </div>
             <div class="agent-message-content">
+              <div
+                v-if="renderedLiveAnswer"
+                class="markdown-body agent-markdown-bubble"
+                @click="handleCodeBlockAction($event, `live-${agent.agentRunId.value || 'agent'}`)"
+                v-html="renderedLiveAnswer"
+              ></div>
               <div class="agent-live-bubble">
                 <span class="agent-pulse-dot" aria-hidden="true"></span>
                 <p>{{ activeStatusText }}</p>
@@ -1520,7 +1526,7 @@ const composerPlaceholder = computed(() => {
   return '输入需要 Agent 执行的任务'
 })
 const canRetry = computed(() => Boolean(lastRequest.value && !agent.isBusy.value))
-const activityEvents = computed(() => agent.events.value.filter(event => event.type !== 'heartbeat'))
+const activityEvents = computed(() => agent.events.value.filter(event => event.type !== 'heartbeat' && event.type !== 'text_delta'))
 const displayErrorMessage = computed(() => describeAgentError(agent.errorCode.value, agent.errorMessage.value))
 
 const selectedExecutionMessageId = ref<string | null>(null)
@@ -1570,7 +1576,7 @@ const displayedExecution = computed(() => {
     return {
       isLive: false,
       status: snapshot.status,
-      events: snapshot.events.filter(e => e.type !== 'heartbeat'),
+      events: snapshot.events.filter(e => e.type !== 'heartbeat' && e.type !== 'text_delta'),
       currentStep: snapshot.currentStep,
       maxModelTurns: recordedMaxTurns,
       requestId: snapshot.requestId || '',
@@ -1634,6 +1640,17 @@ const statusLabel = computed(() => ({
   failed: '失败',
   cancelled: '已取消',
 }[agent.status.value]))
+
+const renderedLiveAnswer = computed(() => {
+  const content = agent.answer.value
+  if (!content) return ''
+  return renderContent({
+    id: `live-${agent.agentRunId.value || 'agent'}`,
+    role: 'assistant',
+    content,
+    status: 'streaming',
+  } as Message)
+})
 
 const activeStatusText = computed(() => {
   switch (agent.status.value) {
@@ -1731,7 +1748,7 @@ watch(modelOptions, options => {
     selectedModelKey.value = options[0]?.key ?? ''
   }
 }, { immediate: true })
-watch(() => [agent.events.value.length, messages.value.length], scrollToLatest)
+watch(() => [agent.events.value.length, agent.answer.value.length, messages.value.length], scrollToLatest)
 
 onMounted(() => {
   updateNarrowScreen()
@@ -2727,6 +2744,7 @@ function eventTitle(event: AgentEvent): string {
     case 'tool_completed': return `工具 ${readText(event.data.name, 'unknown')} 已结束`
     case 'approval_required': return `等待审批 ${readText(event.data.toolName, '高危工具')}`
     case 'approval_resolved': return `审批结果 ${readText(event.data.decision, '已处理')}`
+    case 'text_delta': return '正在生成答复'
     case 'assistant_message': return '最终答复已生成'
     case 'agent_completed':
     case 'run_completed': return 'Agent 运行完成'
@@ -2751,6 +2769,7 @@ function eventDetail(event: AgentEvent): string {
     case 'tool_completed': return `${event.data.isError === true ? '执行失败' : '执行成功'} · ${readNumber(event.data.durationMs)} ms`
     case 'approval_required': return readText(event.data.reason, `高风险操作 ${readText(event.data.toolName)} 需人工审批`)
     case 'approval_resolved': return `审核人 ${readText(event.data.decidedBy, 'admin')} · ${readText(event.data.decision)}`
+    case 'text_delta': return '实时流式输出中'
     case 'assistant_message': return `第 ${event.step} 步生成答复`
     case 'agent_completed':
     case 'run_completed': return `${readNumber(event.data.modelTurns)} 次模型调用 · ${readNumber(event.data.toolCallCount)} 次工具调用`

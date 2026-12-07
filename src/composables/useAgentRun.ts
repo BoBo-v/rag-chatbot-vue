@@ -482,7 +482,10 @@ export function useAgentRun() {
     function applyEvent(event: AgentEvent): void {
         if (event.sequence <= lastSequence.value) return
         lastSequence.value = event.sequence
-        events.value.push(event)
+        // text_delta 高频到达时不写入时间轴事件数组，避免重渲染与本地快照膨胀
+        if (event.type !== 'text_delta') {
+            events.value.push(event)
+        }
         requestId.value = event.requestId
         agentRunId.value = event.agentRunId
         currentStep.value = event.step
@@ -497,6 +500,12 @@ export function useAgentRun() {
                 }
                 break
             case 'model_started':
+                // 新一轮模型推理开始时清空上一轮流式草稿，防止工具调用过渡文案与最终回答粘连
+                answer.value = ''
+                if (status.value !== 'cancelling') {
+                    status.value = 'running'
+                }
+                break
             case 'model_completed':
                 if (status.value !== 'cancelling') {
                     status.value = 'running'
@@ -553,6 +562,13 @@ export function useAgentRun() {
                     status.value = 'running'
                 }
                 break
+            case 'text_delta': {
+                const chunk = readString(event.data.content)
+                if (chunk) {
+                    answer.value += chunk
+                }
+                break
+            }
             case 'assistant_message':
                 answer.value = readString(event.data.content)
                 break

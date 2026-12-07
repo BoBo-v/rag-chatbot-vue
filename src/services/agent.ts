@@ -41,6 +41,7 @@ export type AgentEventType =
     | 'tool_completed'
     | 'approval_required'
     | 'approval_resolved'
+    | 'text_delta'
     | 'assistant_message'
     | 'heartbeat'
     | AgentTerminalEventType
@@ -237,6 +238,7 @@ const agentEventTypes = new Set<AgentEventType>([
     'tool_completed',
     'approval_required',
     'approval_resolved',
+    'text_delta',
     'assistant_message',
     'heartbeat',
     'agent_completed',

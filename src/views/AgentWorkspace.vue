@@ -1346,8 +1346,11 @@ function resolveConflictTitle(events?: AgentEvent[], content?: string): string {
       const ev = events[i]
       if (ev.type === 'tool_completed' && ev.data && isRecord(ev.data.metadata)) {
         const meta = ev.data.metadata as Record<string, unknown>
-        if (typeof meta.conflictTitle === 'string' && meta.conflictTitle.trim()) {
-          return meta.conflictTitle.trim()
+        const hasConflictTitle = typeof meta.conflictTitle === 'string' && meta.conflictTitle.trim().length > 0
+        const hasActionOptions = Array.isArray(meta.actionOptions) && meta.actionOptions.length > 0
+        if (!hasConflictTitle && !hasActionOptions) continue
+        if (hasConflictTitle) {
+          return String(meta.conflictTitle).trim()
         }
         const code = typeof meta.errorCode === 'string'
           ? meta.errorCode
@@ -1368,43 +1371,59 @@ function resolveConflictTitle(events?: AgentEvent[], content?: string): string {
 }
 
 function extractConflictReason(content: string): string {
-  if (
-    content.includes('FORMULA_NOT_SUPPORTED') ||
-    content.includes('公式保护') ||
-    content.includes('包含公式') ||
-    content.includes('包含计算公式')
-  ) {
+  const extractLineReason = () => {
     const match = content.match(/原因说明：([^\n]+)/)
-    if (match) return match[1]
-    return '检测到目标单元格或工作簿包含公式，系统已启用公式保护；请用户确认是否授权继续执行（携带 allowFormula: true）或放弃本次修改。'
+    return match ? match[1] : undefined
+  }
+
+  // 1. 优先匹配明确错误码，避免被数据样本中的常规词汇误触发
+  if (content.includes('FORMULA_NOT_SUPPORTED')) {
+    return extractLineReason() || '检测到目标单元格或工作簿包含公式，系统已启用公式保护；请用户确认是否授权继续执行（携带 allowFormula: true）或放弃本次修改。'
+  }
+  if (content.includes('DUPLICATE_SOURCE_KEY')) {
+    return extractLineReason() || '源工作表匹配键存在重复记录，跨表关联存在多重对应歧义。系统已安全暂停写入，避免错误覆盖。'
+  }
+  if (content.includes('DUPLICATE_TARGET_KEY')) {
+    return extractLineReason() || '目标工作表匹配键存在重复记录，存在多行共用同一键值的歧义，系统已安全暂停写入。'
+  }
+  if (content.includes('TARGET_COLUMN_NOT_FOUND')) {
+    return '目标表中未找到待更新的列，需要您确认是改为新增列还是映射到其他已有列。'
+  }
+  if (content.includes('TARGET_VALUE_CONFLICT')) {
+    return '目标单元格中已存在不同的旧值，需要您确认是否允许直接覆盖或保留现有值。'
+  }
+  if (content.includes('SOURCE_COLUMN_NOT_MAPPED')) {
+    return '源表中存在未映射到目标表的列，需要您确认是忽略未映射列还是取消并重新明确映射。'
+  }
+
+  // 2. 兜底匹配精确中文标题特征
+  if (content.includes('【公式保护') || content.includes('公式保护')) {
+    return extractLineReason() || '检测到目标单元格或工作簿包含公式，系统已启用公式保护；请用户确认是否授权继续执行（携带 allowFormula: true）或放弃本次修改。'
   }
   if (
     content.includes('【跨表操作被安全暂停：源工作表存在重复匹配键】') ||
-    content.includes('DUPLICATE_SOURCE_KEY') ||
     content.includes('共用同一个编码') ||
     content.includes('复合键') ||
     (content.includes('源表') && content.includes('重复')) ||
     (content.includes('源工作表') && content.includes('重复'))
   ) {
-    const match = content.match(/原因说明：([^\n]+)/)
-    if (match) return match[1]
+    const lineReason = extractLineReason()
+    if (lineReason) return lineReason
     if (content.includes('HQF1VY') || content.includes('共用同一个编码')) {
       return '源表中存在共用同一编码的重复记录（例如标配与带蒸笼款），推荐改用复合键（编码+产品名称）或指定保留策略以安全写入。'
     }
     return '源工作表匹配键存在重复记录，跨表关联存在多重对应歧义。系统已安全暂停写入，避免错误覆盖。'
   }
-  if (content.includes('DUPLICATE_TARGET_KEY') || content.includes('目标工作表存在重复匹配键')) {
-    const match = content.match(/原因说明：([^\n]+)/)
-    if (match) return match[1]
-    return '目标工作表匹配键存在重复记录，存在多行共用同一键值的歧义，系统已安全暂停写入。'
+  if (content.includes('目标工作表存在重复匹配键')) {
+    return extractLineReason() || '目标工作表匹配键存在重复记录，存在多行共用同一键值的歧义，系统已安全暂停写入。'
   }
-  if (content.includes('TARGET_COLUMN_NOT_FOUND') || content.includes('目标表列不存在')) {
+  if (content.includes('目标表列不存在')) {
     return '目标表中未找到待更新的列，需要您确认是改为新增列还是映射到其他已有列。'
   }
-  if (content.includes('TARGET_VALUE_CONFLICT') || content.includes('目标单元格已有不同值')) {
+  if (content.includes('目标单元格已有不同值')) {
     return '目标单元格中已存在不同的旧值，需要您确认是否允许直接覆盖或保留现有值。'
   }
-  if (content.includes('SOURCE_COLUMN_NOT_MAPPED') || content.includes('未映射列')) {
+  if (content.includes('未映射列')) {
     return '源表中存在未映射到目标表的列，需要您确认是忽略未映射列还是取消并重新明确映射。'
   }
   return '检测到表格数据冲突或待确认事项，系统已暂停写入以保护文件。请确认是否允许写入及具体策略。'
@@ -2532,21 +2551,27 @@ async function openAgentSession(
   }
   clearSnapshots()
   activeSessionId.value = session.id
-  messages.value = session.messages.map(message => ({
-    ...message,
-    execution: message.execution,
-    workbookArtifact: message.workbookArtifact,
-    actionOptions: (message as any).actionOptions || resolveActionOptions(message.execution?.events, message.content),
-    conflictTitle: (message as any).conflictTitle || resolveConflictTitle(message.execution?.events, message.content),
-    renderedContent: message.role === 'assistant'
-      ? renderContent({
-          id: message.id,
-          role: 'assistant',
-          content: message.content,
-          status: 'done',
-        } as Message)
-      : undefined,
-  }))
+  messages.value = session.messages.map(message => {
+    const actionOptions = (message as any).actionOptions || resolveActionOptions(message.execution?.events, message.content)
+    const conflictTitle = actionOptions && actionOptions.length > 0
+      ? ((message as any).conflictTitle || resolveConflictTitle(message.execution?.events, message.content))
+      : undefined
+    return {
+      ...message,
+      execution: message.execution,
+      workbookArtifact: message.workbookArtifact,
+      actionOptions,
+      conflictTitle,
+      renderedContent: message.role === 'assistant'
+        ? renderContent({
+            id: message.id,
+            role: 'assistant',
+            content: message.content,
+            status: 'done',
+          } as Message)
+        : undefined,
+    }
+  })
   const lastExecMsg = [...messages.value].reverse().find(m => m.role === 'assistant' && m.execution)
   selectedExecutionMessageId.value = lastExecMsg?.id ?? null
   lastRequest.value = null

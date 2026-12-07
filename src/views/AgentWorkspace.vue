@@ -277,7 +277,7 @@
                   <div class="conflict-card-header">
                     <div class="conflict-card-title">
                       <TriangleAlert :size="15" class="conflict-card-icon" aria-hidden="true" />
-                      <span>跨表操作冲突待确认（请选择处理策略）：</span>
+                      <span>{{ message.conflictTitle || resolveConflictTitle(message.execution?.events, message.content) }}：</span>
                     </div>
                     <button
                       type="button"
@@ -1105,6 +1105,7 @@ interface WorkspaceMessage {
   execution?: AgentStoredExecution
   workbookArtifact?: AgentWorkbookArtifact
   actionOptions?: Array<{ label: string; prompt: string }>
+  conflictTitle?: string
 }
 
 const AGENT_CONTEXT_MAX_MESSAGES = 20
@@ -1336,7 +1337,47 @@ interface ConflictDecisionState {
 const isConflictModalOpen = ref(false)
 const activeConflictDecision = ref<ConflictDecisionState | null>(null)
 
+const FORMULA_PROTECT_TITLE = '公式保护确认（需用户确认是否继续修改）'
+const CROSS_WORKBOOK_CONFLICT_TITLE = '跨表操作冲突确认（需用户确认是否允许写入）'
+
+function resolveConflictTitle(events?: AgentEvent[], content?: string): string {
+  if (events) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i]
+      if (ev.type === 'tool_completed' && ev.data && isRecord(ev.data.metadata)) {
+        const meta = ev.data.metadata as Record<string, unknown>
+        if (typeof meta.conflictTitle === 'string' && meta.conflictTitle.trim()) {
+          return meta.conflictTitle.trim()
+        }
+        const code = typeof meta.errorCode === 'string'
+          ? meta.errorCode
+          : (typeof meta.conflictType === 'string' ? meta.conflictType : '')
+        if (code === 'FORMULA_NOT_SUPPORTED') {
+          return FORMULA_PROTECT_TITLE
+        }
+        if (code) {
+          return CROSS_WORKBOOK_CONFLICT_TITLE
+        }
+      }
+    }
+  }
+  if (content && (content.includes('FORMULA_NOT_SUPPORTED') || content.includes('公式保护'))) {
+    return FORMULA_PROTECT_TITLE
+  }
+  return CROSS_WORKBOOK_CONFLICT_TITLE
+}
+
 function extractConflictReason(content: string): string {
+  if (
+    content.includes('FORMULA_NOT_SUPPORTED') ||
+    content.includes('公式保护') ||
+    content.includes('包含公式') ||
+    content.includes('包含计算公式')
+  ) {
+    const match = content.match(/原因说明：([^\n]+)/)
+    if (match) return match[1]
+    return '检测到目标单元格或工作簿包含公式，系统已启用公式保护；请用户确认是否授权继续执行（携带 allowFormula: true）或放弃本次修改。'
+  }
   if (
     content.includes('【跨表操作被安全暂停：源工作表存在重复匹配键】') ||
     content.includes('DUPLICATE_SOURCE_KEY') ||
@@ -1351,6 +1392,11 @@ function extractConflictReason(content: string): string {
       return '源表中存在共用同一编码的重复记录（例如标配与带蒸笼款），推荐改用复合键（编码+产品名称）或指定保留策略以安全写入。'
     }
     return '源工作表匹配键存在重复记录，跨表关联存在多重对应歧义。系统已安全暂停写入，避免错误覆盖。'
+  }
+  if (content.includes('DUPLICATE_TARGET_KEY') || content.includes('目标工作表存在重复匹配键')) {
+    const match = content.match(/原因说明：([^\n]+)/)
+    if (match) return match[1]
+    return '目标工作表匹配键存在重复记录，存在多行共用同一键值的歧义，系统已安全暂停写入。'
   }
   if (content.includes('TARGET_COLUMN_NOT_FOUND') || content.includes('目标表列不存在')) {
     return '目标表中未找到待更新的列，需要您确认是改为新增列还是映射到其他已有列。'
@@ -1380,6 +1426,21 @@ function resolveActionOptions(events?: AgentEvent[], content?: string): Array<{ 
   // Fallback: 如果元数据没有，从文本内容正则识别
   if (content) {
     if (
+      content.includes('FORMULA_NOT_SUPPORTED') ||
+      content.includes('公式保护')
+    ) {
+      return [
+        {
+          label: '允许在含公式工作簿上继续修改',
+          prompt: '已确认风险，允许在包含公式的工作簿上继续执行刚才的修改，请携带 allowFormula: true 参数重试',
+        },
+        {
+          label: '放弃对公式列的修改',
+          prompt: '取消修改包含公式的单元格，保持公式不变',
+        },
+      ]
+    }
+    if (
       content.includes('DUPLICATE_SOURCE_KEY') ||
       content.includes('复合键') ||
       content.includes('共用同一个编码') ||
@@ -1392,6 +1453,12 @@ function resolveActionOptions(events?: AgentEvent[], content?: string): Array<{ 
         { label: '保留首条并写入', prompt: '允许写入，遇到重复键采用保留首条策略（use_first）继续合并商品图片' },
         { label: '保留末条并写入', prompt: '允许写入，遇到重复键采用保留末条策略（use_last）继续合并商品图片' },
         { label: '跳过重复项写入', prompt: '允许写入，但跳过存在重复键的行（skip）继续合并商品图片' },
+      ]
+    }
+    if (content.includes('DUPLICATE_TARGET_KEY') || content.includes('目标工作表存在重复匹配键')) {
+      return [
+        { label: '改用复合键匹配', prompt: '改用复合键匹配：请补充区分度更高的列作为联合主键重新匹配' },
+        { label: '查看目标表重复键明细', prompt: '请先查询并列出当前目标工作表中匹配键重复的具体行明细' },
       ]
     }
     if (content.includes('TARGET_COLUMN_NOT_FOUND') || content.includes('目标表列不存在')) {
@@ -1417,7 +1484,7 @@ function resolveActionOptions(events?: AgentEvent[], content?: string): Array<{ 
 function openConflictModalForMessage(message: WorkspaceMessage) {
   if (!message.actionOptions || message.actionOptions.length === 0) return
   activeConflictDecision.value = {
-    title: 'Excel 跨表操作冲突确认（需用户确认）',
+    title: message.conflictTitle || resolveConflictTitle(message.execution?.events, message.content),
     reason: extractConflictReason(message.content),
     options: message.actionOptions,
   }
@@ -2265,9 +2332,12 @@ async function finalizeAgentRunOutcome(
     if (alreadyPersisted) return
 
     const actionOptions = resolveActionOptions(executionSnapshot?.events, finalAnswer)
-    if (actionOptions && actionOptions.length > 0) {
+    const conflictTitle = actionOptions && actionOptions.length > 0
+      ? resolveConflictTitle(executionSnapshot?.events, finalAnswer)
+      : undefined
+    if (actionOptions && actionOptions.length > 0 && conflictTitle) {
       activeConflictDecision.value = {
-        title: '跨表操作冲突确认（需用户确认是否允许写入）',
+        title: conflictTitle,
         reason: extractConflictReason(finalAnswer),
         options: actionOptions,
       }
@@ -2289,6 +2359,7 @@ async function finalizeAgentRunOutcome(
       execution: executionSnapshot,
       workbookArtifact: artifact,
       actionOptions,
+      conflictTitle,
     }
     messages.value.push(assistantMessage)
     selectedExecutionMessageId.value = assistantMessageId
@@ -2321,9 +2392,12 @@ async function finalizeAgentRunOutcome(
       : (agent.status.value === 'cancelled' ? 'Agent 运行已取消。' : (displayErrorMessage.value || 'Agent 运行中断。'))
 
     const actionOptions = resolveActionOptions(executionSnapshot?.events, fallbackText)
-    if (actionOptions && actionOptions.length > 0) {
+    const conflictTitle = actionOptions && actionOptions.length > 0
+      ? resolveConflictTitle(executionSnapshot?.events, fallbackText)
+      : undefined
+    if (actionOptions && actionOptions.length > 0 && conflictTitle) {
       activeConflictDecision.value = {
-        title: '跨表操作冲突确认（需用户确认是否允许写入）',
+        title: conflictTitle,
         reason: extractConflictReason(fallbackText),
         options: actionOptions,
       }
@@ -2344,6 +2418,7 @@ async function finalizeAgentRunOutcome(
       createdAt: Date.now(),
       execution: executionSnapshot,
       actionOptions,
+      conflictTitle,
     }
     messages.value.push(assistantMessage)
     selectedExecutionMessageId.value = assistantMessageId
@@ -2462,6 +2537,7 @@ async function openAgentSession(
     execution: message.execution,
     workbookArtifact: message.workbookArtifact,
     actionOptions: (message as any).actionOptions || resolveActionOptions(message.execution?.events, message.content),
+    conflictTitle: (message as any).conflictTitle || resolveConflictTitle(message.execution?.events, message.content),
     renderedContent: message.role === 'assistant'
       ? renderContent({
           id: message.id,

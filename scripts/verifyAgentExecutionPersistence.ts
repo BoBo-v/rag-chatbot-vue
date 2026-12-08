@@ -35,9 +35,10 @@ const defaultMockProviders = [
     },
 ]
 
-async function setupAgentMocking(page: Page) {
+async function setupAgentMocking(page: Page, options: { failRun?: boolean } = {}) {
     await page.route('**/api/**', async (route) => {
-        const url = route.request().url()
+        const req = route.request()
+        const url = req.url()
 
         if (url.includes('/api/auth/me')) {
             return route.fulfill({
@@ -51,11 +52,134 @@ async function setupAgentMocking(page: Page) {
             })
         }
 
+        if (url.includes('/api/providers')) {
+            return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ providers: defaultMockProviders }),
+            })
+        }
+
+        if (url.includes('/api/agent/profiles')) {
+            return route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    profiles: [
+                        {
+                            id: 'agent-v1',
+                            name: 'Agent-v1 综合助手',
+                            description: '综合工具助手',
+                            toolNames: ['calculator', 'web_search'],
+                            isAvailable: true,
+                            maxModelTurns: 8,
+                        },
+                        {
+                            id: 'troubleshoot-v1',
+                            name: 'Troubleshoot 排障助手',
+                            description: '系统排障助手',
+                            toolNames: ['knowledge_search'],
+                            isAvailable: true,
+                            maxModelTurns: 8,
+                        },
+                    ],
+                }),
+            })
+        }
+
         if (url.includes('/api/agent/providers')) {
             return route.fulfill({
                 status: 200,
                 contentType: 'application/json',
                 body: JSON.stringify({ providers: defaultMockProviders }),
+            })
+        }
+
+        if (url.endsWith('/api/agent/runs') && req.method() === 'POST') {
+            const failTraceId = 'fedcba9876543210fedcba9876543210'
+            return route.fulfill({
+                status: 202,
+                contentType: 'application/json',
+                headers: {
+                    'X-Trace-Id': failTraceId,
+                    'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                },
+                body: JSON.stringify({
+                    created: true,
+                    run: {
+                        runId: 'run-persist-fail-1',
+                        runType: 'agent',
+                        sessionId: 'sess-persist-fail',
+                        turnId: 'turn-persist-fail-1',
+                        status: 'queued',
+                        provider: 'ollama',
+                        model: 'qwen2.5:7b',
+                        outputText: '',
+                        lastSequence: 0,
+                        errorCode: null,
+                        errorMessage: null,
+                        traceId: failTraceId,
+                        createdAt: '2026-12-04T06:00:00Z',
+                        startedAt: null,
+                        finishedAt: null,
+                        cancelRequestedAt: null,
+                    },
+                    pendingApproval: null,
+                }),
+            })
+        }
+
+        if (url.includes('/api/agent/runs/run-persist-fail-1/events')) {
+            const failTraceId = 'fedcba9876543210fedcba9876543210'
+            const sseEvents = options.failRun
+                ? [
+                    {
+                        id: 1,
+                        event: 'agent_started',
+                        data: {
+                            version: 1,
+                            runId: 'run-persist-fail-1',
+                            sequence: 1,
+                            type: 'agent_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8, traceId: failTraceId },
+                        },
+                    },
+                    {
+                        id: 2,
+                        event: 'run_failed',
+                        data: {
+                            version: 1,
+                            runId: 'run-persist-fail-1',
+                            sequence: 2,
+                            type: 'run_failed',
+                            timestamp: '2026-12-04T06:00:02Z',
+                            data: {
+                                step: 1,
+                                code: 'TOOL_EXECUTION_FAILED',
+                                message: 'Python 引擎执行失败。',
+                                traceId: failTraceId,
+                                rootCause: {
+                                    component: 'excel_python',
+                                    stage: 'python_spawn',
+                                    errorCode: 'TOOL_EXECUTION_FAILED',
+                                    causeCode: 'EXIT_2',
+                                    stderrTail: 'secret stderr leak',
+                                    upstreamHost: 'secret-host',
+                                },
+                            },
+                        },
+                    },
+                ]
+                : []
+            return route.fulfill({
+                status: 200,
+                contentType: 'text/event-stream; charset=utf-8',
+                headers: {
+                    'X-Trace-Id': failTraceId,
+                    'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                },
+                body: sseEvents.map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
             })
         }
 
@@ -231,6 +355,18 @@ async function main() {
 
             assert.strictEqual(legacyCompatResult.success, true, '旧数据写入应当成功')
             assert.strictEqual(legacyCompatResult.hasExecution, false, '旧数据在库中 execution 应为 undefined')
+
+            // 在页面中切换到旧版本会话，确认无 traceId / errorRootCause 时加载渲染零报错
+            const pageErrors: string[] = []
+            page.on('pageerror', err => pageErrors.push(err.message))
+            await page.reload()
+            const agentNavBtn = page.locator('button.rail-button:has-text("排障 Agent"), button:has-text("排障 Agent")').first()
+            await agentNavBtn.waitFor({ state: 'visible', timeout: 5000 })
+            await agentNavBtn.click()
+            await page.locator('.agent-history-select:has-text("旧版本会话测试")').waitFor({ state: 'visible', timeout: 5000 })
+            await page.locator('.agent-history-select:has-text("旧版本会话测试")').click()
+            await page.locator('.agent-message.is-assistant:has-text("这是旧版本历史回复")').waitFor({ state: 'visible', timeout: 5000 })
+            assert.strictEqual(pageErrors.length, 0, `旧历史消息渲染不应产生异常: ${pageErrors.join('; ')}`)
             console.log('   ✓ 旧版本会话数据成功写入并平滑向下兼容')
             await context.close()
         }
@@ -782,6 +918,77 @@ async function main() {
             assert.ok(metaTextAfterClick?.includes('1 工具') && metaTextAfterClick?.includes('2 轮次'), `切换后应展示第 1 轮的统计，实际: ${metaTextAfterClick}`)
             console.log(`   ✓ 成功无缝回溯第 1 轮执行过程: ${metaTextAfterClick?.trim()}`)
 
+            await context.close()
+        }
+
+        // ─────────────────────────────────────────────────────────────
+        // 场景 5: 失败执行经 appendAgentMessage -> loadAgentSession 持久化后，历史回溯面板完整恢复 traceId 与归因胶囊
+        // ─────────────────────────────────────────────────────────────
+        {
+            console.log('-> 场景 5: 验证失败执行 traceId 与 errorRootCause 持久化、重载恢复及历史回溯面板展示...')
+            const context: BrowserContext = await browser.newContext({
+                viewport: { width: 1400, height: 900 },
+                permissions: ['clipboard-read', 'clipboard-write'],
+            })
+            const page = await context.newPage()
+            await setupAgentMocking(page, { failRun: true })
+
+            await page.goto(appUrl)
+            const agentNavBtn = page.locator('button.rail-button:has-text("排障 Agent"), button:has-text("排障 Agent")').first()
+            await agentNavBtn.waitFor({ state: 'visible', timeout: 5000 })
+            await agentNavBtn.click()
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '触发 Python 工具失败并落库')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-run-message.is-error')
+
+            // 验证已写入 IndexedDB 的 traceId 与清洗后的 errorRootCause
+            const storedExec = await page.evaluate(async () => {
+                return new Promise<{ traceId?: string; errorRootCause?: Record<string, unknown> } | undefined>((resolve, reject) => {
+                    const req = indexedDB.open('ai-chat-db')
+                    req.onerror = () => reject(req.error)
+                    req.onsuccess = () => {
+                        const tx = req.result.transaction(['agentMessages'], 'readonly')
+                        const allReq = tx.objectStore('agentMessages').getAll()
+                        allReq.onsuccess = () => {
+                            const asst = (allReq.result as Array<{ role: string; execution?: { traceId?: string; errorRootCause?: Record<string, unknown> } }>)
+                                .find(m => m.role === 'assistant')
+                            resolve(asst?.execution)
+                        }
+                    }
+                })
+            })
+            assert.strictEqual(storedExec?.traceId, 'fedcba9876543210fedcba9876543210')
+            assert.deepStrictEqual(storedExec?.errorRootCause, {
+                component: 'excel_python',
+                stage: 'python_spawn',
+                errorCode: 'TOOL_EXECUTION_FAILED',
+                causeCode: 'EXIT_2',
+            })
+
+            // 页面刷新后从 IndexedDB 重新加载会话，点击历史消息的 execution bar 回溯失败现场
+            await page.reload()
+            await agentNavBtn.waitFor({ state: 'visible', timeout: 5000 })
+            await agentNavBtn.click()
+            const execBar = page.locator('.agent-msg-execution-bar').first()
+            await execBar.waitFor({ state: 'visible', timeout: 5000 })
+            await execBar.click()
+
+            const historyAttr = page.locator('.agent-error-attribution.is-history-panel')
+            await historyAttr.waitFor({ state: 'visible', timeout: 5000 })
+            const historyAttrText = await historyAttr.textContent()
+            assert.ok(historyAttrText?.includes('媒体保留引擎 (excel_python)') && historyAttrText?.includes('Python 引擎 (python_spawn)'), `历史归因文本不正确: ${historyAttrText}`)
+            assert.ok(historyAttrText?.includes('EXIT_2'), `历史归因缺少 causeCode: ${historyAttrText}`)
+
+            const metaText = await page.locator('.agent-run-meta').textContent()
+            assert.ok(metaText?.includes('Trace ID') && metaText?.includes('fedcba98...543210'), `右侧元数据缺少 Trace ID: ${metaText}`)
+
+            await page.locator('.agent-run-meta button:has-text("Trace ID")').click()
+            await page.locator('.agent-run-meta button.copied:has-text("Trace ID")').waitFor({ state: 'visible', timeout: 3000 })
+            const clipboardText = await page.evaluate(() => navigator.clipboard.readText())
+            assert.strictEqual(clipboardText, 'fedcba9876543210fedcba9876543210')
+
+            console.log('   ✓ 失败执行的 traceId 与脱敏 errorRootCause 持久化、重载及历史回溯面板验证通过')
             await context.close()
         }
 

@@ -114,6 +114,27 @@ export interface AgentUsage {
     outputTokens?: number
 }
 
+export interface AgentErrorRootCause {
+    component?: string
+    stage?: string
+    errorCode?: string
+    causeCode?: string
+}
+
+export function normalizeAgentErrorRootCause(raw: unknown): AgentErrorRootCause | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const record = raw as Record<string, unknown>
+    const out: AgentErrorRootCause = {}
+    for (const key of ['component', 'stage', 'errorCode', 'causeCode'] as const) {
+        const value = record[key]
+        if (typeof value === 'string') {
+            const trimmed = value.trim()
+            if (trimmed) out[key] = trimmed
+        }
+    }
+    return Object.keys(out).length > 0 ? out : undefined
+}
+
 export interface AgentEvent {
     version: typeof AGENT_EVENT_VERSION
     sequence: number
@@ -175,6 +196,8 @@ export interface AgentRunSnapshot {
     lastSequence: number
     errorCode: string | null
     errorMessage: string | null
+    traceId?: string | null
+    rootCause?: AgentErrorRootCause | null
     createdAt: string
     startedAt: string | null
     finishedAt: string | null
@@ -185,11 +208,13 @@ export interface CreatePersistentAgentRunResult {
     created: boolean
     run: AgentRunSnapshot
     pendingApproval: AgentApprovalSnapshot | null
+    traceId?: string
 }
 
 export interface GetPersistentAgentRunResult {
     run: AgentRunSnapshot
     pendingApproval: AgentApprovalSnapshot | null
+    traceId?: string
 }
 
 export interface ResolveAgentApprovalInput {
@@ -210,6 +235,7 @@ export interface AgentStreamOptions {
     accessKey?: string
     signal?: AbortSignal
     onEvent: (event: AgentEvent) => void | Promise<void>
+    onTraceId?: (traceId: string) => void
 }
 
 export interface PersistentAgentStreamOptions extends AgentStreamOptions {
@@ -298,7 +324,7 @@ export async function fetchAgentProfiles(accessKey?: string, signal?: AbortSigna
 
 export async function createPersistentAgentRun(
     request: AgentRunRequest,
-    options: { accessKey?: string; signal?: AbortSignal } = {},
+    options: { accessKey?: string; signal?: AbortSignal; onTraceId?: (traceId: string) => void } = {},
 ): Promise<CreatePersistentAgentRunResult> {
     const headers = buildAgentHeaders(options.accessKey)
     const idemKey = request.idempotencyKey || request.agentTurnId || crypto.randomUUID()
@@ -320,16 +346,22 @@ export async function createPersistentAgentRun(
     }
 
     if (!response.ok) throw await toApiError(response)
+    const headerTraceId = readTraceIdHeader(response)
+    if (headerTraceId) options.onTraceId?.(headerTraceId)
     const payload = await readJson<CreatePersistentAgentRunResult>(response)
     if (!payload || !payload.run || typeof payload.created !== 'boolean') {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', '创建 Agent 后台任务返回格式不正确。')
     }
+    const resolvedTraceId = headerTraceId || (typeof payload.run.traceId === 'string' && payload.run.traceId.trim() ? payload.run.traceId.trim() : undefined)
+    if (resolvedTraceId && !headerTraceId) options.onTraceId?.(resolvedTraceId)
+    payload.run.rootCause = normalizeAgentErrorRootCause(payload.run.rootCause) ?? null
+    if (resolvedTraceId) payload.traceId = resolvedTraceId
     return payload
 }
 
 export async function getPersistentAgentRun(
     runId: string,
-    options: { accessKey?: string; signal?: AbortSignal } = {},
+    options: { accessKey?: string; signal?: AbortSignal; onTraceId?: (traceId: string) => void } = {},
 ): Promise<GetPersistentAgentRunResult> {
     let response: Response
     try {
@@ -342,10 +374,17 @@ export async function getPersistentAgentRun(
     }
 
     if (!response.ok) throw await toApiError(response)
+    const headerTraceId = readTraceIdHeader(response)
     const payload = await readJson<GetPersistentAgentRunResult>(response)
     if (!payload || !payload.run) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', '查询 Agent 任务快照返回格式不正确。')
     }
+    const resolvedTraceId = (typeof payload.run.traceId === 'string' && payload.run.traceId.trim() ? payload.run.traceId.trim() : undefined) || headerTraceId
+    if (resolvedTraceId) {
+        options.onTraceId?.(resolvedTraceId)
+        payload.traceId = resolvedTraceId
+    }
+    payload.run.rootCause = normalizeAgentErrorRootCause(payload.run.rootCause) ?? null
     return payload
 }
 
@@ -371,6 +410,8 @@ export async function streamPersistentAgentRunEvents(
     }
 
     if (!response.ok) throw await toApiError(response)
+    const headerTraceId = readTraceIdHeader(response)
+    if (headerTraceId) options.onTraceId?.(headerTraceId)
     if (!response.headers.get('content-type')?.includes('text/event-stream')) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 事件接口没有返回预期的 SSE 事件流。')
     }
@@ -469,6 +510,8 @@ export async function streamAgentRun(
     }
 
     if (!response.ok) throw await toApiError(response)
+    const headerTraceId = readTraceIdHeader(response)
+    if (headerTraceId) options.onTraceId?.(headerTraceId)
     if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 接口没有返回预期的 NDJSON 事件流。')
     }
@@ -689,6 +732,11 @@ function parseAgentEvent(value: unknown): AgentEvent {
     if (!isRecord(value.data)) throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 事件 data 必须是对象。')
 
     return value as unknown as AgentEvent
+}
+
+function readTraceIdHeader(response: Response): string | undefined {
+    const value = response.headers.get('x-trace-id')?.trim()
+    return value ? value : undefined
 }
 
 function buildAgentHeaders(accessKey: string | undefined, includeJsonContentType = true): Headers {

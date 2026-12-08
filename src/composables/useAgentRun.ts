@@ -5,9 +5,11 @@ import {
     cancelPersistentAgentRun,
     createPersistentAgentRun,
     getPersistentAgentRun,
+    normalizeAgentErrorRootCause,
     resolveAgentApproval,
     streamPersistentAgentRunEvents,
     type AgentApprovalSnapshot,
+    type AgentErrorRootCause,
     type AgentEvent,
     type AgentRunRequest,
     type AgentRunSnapshot,
@@ -36,6 +38,7 @@ export interface AgentRunSummary {
     filename?: string
     newRevision?: number
     artifactFileId?: string
+    traceId?: string
 }
 
 export interface AgentRunStartOptions {
@@ -58,7 +61,9 @@ export function useAgentRun() {
     const answer = ref('')
     const errorCode = ref('')
     const errorMessage = ref('')
+    const errorRootCause = ref<AgentErrorRootCause | null>(null)
     const requestId = ref('')
+    const traceId = ref('')
     const agentRunId = ref('')
     const currentStep = ref(0)
     const maxModelTurns = ref(8)
@@ -105,11 +110,19 @@ export function useAgentRun() {
             const created = await createPersistentAgentRun(request, {
                 accessKey,
                 signal: activeController.signal,
+                onTraceId: id => {
+                    if (generation === runGeneration && id) traceId.value = id
+                },
             })
             if (generation !== runGeneration) return
 
             agentRunId.value = created.run.runId
             requestId.value = created.run.runId
+            if (typeof created.run.traceId === 'string' && created.run.traceId.trim()) {
+                traceId.value = created.run.traceId.trim()
+            } else if (created.traceId) {
+                traceId.value = created.traceId
+            }
             await options.onRunCreated?.(created.run.runId)
 
             if (created.pendingApproval) {
@@ -148,14 +161,28 @@ export function useAgentRun() {
             const snapshot = await getPersistentAgentRun(runId, {
                 accessKey,
                 signal: activeController.signal,
+                onTraceId: id => {
+                    if (generation === runGeneration && id && !traceId.value) traceId.value = id
+                },
             })
             if (generation !== runGeneration) return
 
+            if (typeof snapshot.run.traceId === 'string' && snapshot.run.traceId.trim()) {
+                traceId.value = snapshot.run.traceId.trim()
+            } else if (snapshot.traceId) {
+                traceId.value = snapshot.traceId
+            }
+            if (snapshot.run.status === 'failed') {
+                errorRootCause.value = normalizeAgentErrorRootCause(snapshot.run.rootCause) ?? null
+            }
             if (snapshot.run.outputText) answer.value = snapshot.run.outputText
             if (snapshot.pendingApproval) setPendingApproval(snapshot.pendingApproval)
             if (snapshot.run.status === 'waiting_approval') status.value = 'waiting_approval'
 
             await streamWithReconnect(runId, accessKey, generation, activeController)
+            if (generation === runGeneration && !terminalReceived && ['completed', 'failed', 'cancelled'].includes(snapshot.run.status)) {
+                applyTerminalSnapshot(snapshot.run)
+            }
         } catch (error) {
             handleStreamFailure(error, generation)
         } finally {
@@ -239,6 +266,11 @@ export function useAgentRun() {
                     accessKey,
                     afterSequence: lastSequence.value,
                     signal: activeController.signal,
+                    onTraceId: id => {
+                        if (generation === runGeneration && !terminalReceived && id && !traceId.value) {
+                            traceId.value = id
+                        }
+                    },
                     onHeartbeat: () => {
                         if (generation === runGeneration) {
                             attempt = 0
@@ -341,6 +373,9 @@ export function useAgentRun() {
     function applyTerminalSnapshot(runSnap: AgentRunSnapshot): void {
         clearCancelFallbackTimer()
         pendingApproval.value = null
+        if (typeof runSnap.traceId === 'string' && runSnap.traceId.trim()) {
+            traceId.value = runSnap.traceId.trim()
+        }
         if (runSnap.outputText) {
             answer.value = runSnap.outputText
         }
@@ -353,6 +388,7 @@ export function useAgentRun() {
         } else {
             errorCode.value = runSnap.errorCode || 'AGENT_FAILED'
             errorMessage.value = runSnap.errorMessage || 'Agent 运行失败。'
+            errorRootCause.value = normalizeAgentErrorRootCause(runSnap.rootCause) ?? errorRootCause.value
             status.value = 'failed'
         }
         terminalReceived = true
@@ -491,7 +527,9 @@ export function useAgentRun() {
         currentStep.value = event.step
 
         switch (event.type) {
-            case 'agent_started':
+            case 'agent_started': {
+                const evTraceId = readString(event.data?.traceId).trim()
+                if (evTraceId) traceId.value = evTraceId
                 if (typeof event.data?.maxModelTurns === 'number') {
                     maxModelTurns.value = event.data.maxModelTurns
                 }
@@ -499,6 +537,7 @@ export function useAgentRun() {
                     status.value = 'running'
                 }
                 break
+            }
             case 'model_started':
                 // 新一轮模型推理开始时清空上一轮流式草稿，防止工具调用过渡文案与最终回答粘连
                 answer.value = ''
@@ -576,8 +615,11 @@ export function useAgentRun() {
                 lastHeartbeatAt.value = event.timestamp
                 break
             case 'agent_completed':
-            case 'run_completed':
+            case 'run_completed': {
                 clearCancelFallbackTimer()
+                const evTraceId = readString(event.data?.traceId).trim()
+                if (evTraceId) traceId.value = evTraceId
+                const resolvedTraceId = evTraceId || traceId.value || undefined
                 summary.value = {
                     finishReason: readString(event.data.finishReason, 'unknown'),
                     modelTurns: readNumber(event.data.modelTurns),
@@ -588,29 +630,41 @@ export function useAgentRun() {
                     filename: typeof event.data.filename === 'string' ? event.data.filename : undefined,
                     newRevision: typeof event.data.newRevision === 'number' ? event.data.newRevision : undefined,
                     artifactFileId: typeof event.data.artifactFileId === 'string' ? event.data.artifactFileId : undefined,
+                    ...(resolvedTraceId ? { traceId: resolvedTraceId } : {}),
                 }
                 pendingApproval.value = null
                 status.value = 'completed'
                 terminalReceived = true
                 break
+            }
             case 'agent_failed':
-            case 'run_failed':
+            case 'run_failed': {
                 clearCancelFallbackTimer()
+                const evTraceId = readString(event.data?.traceId).trim()
+                if (evTraceId) traceId.value = evTraceId
                 errorCode.value = readString(event.data.code, readString(event.data.errorCode, 'AGENT_FAILED'))
                 errorMessage.value = readString(event.data.message, 'Agent 运行失败。')
+                const eventRootCause = normalizeAgentErrorRootCause(event.data?.rootCause)
+                if (eventRootCause) {
+                    errorRootCause.value = eventRootCause
+                }
                 pendingApproval.value = null
                 status.value = 'failed'
                 terminalReceived = true
                 break
+            }
             case 'agent_cancelled':
-            case 'run_cancelled':
+            case 'run_cancelled': {
                 clearCancelFallbackTimer()
+                const evTraceId = readString(event.data?.traceId).trim()
+                if (evTraceId) traceId.value = evTraceId
                 errorCode.value = readString(event.data.code, 'CLIENT_ABORTED')
                 errorMessage.value = readString(event.data.message, 'Agent 请求已取消。')
                 pendingApproval.value = null
                 status.value = 'cancelled'
                 terminalReceived = true
                 break
+            }
         }
     }
 
@@ -624,7 +678,9 @@ export function useAgentRun() {
         answer.value = ''
         errorCode.value = ''
         errorMessage.value = ''
+        errorRootCause.value = null
         requestId.value = ''
+        traceId.value = ''
         agentRunId.value = ''
         currentStep.value = 0
         maxModelTurns.value = 8
@@ -647,12 +703,14 @@ export function useAgentRun() {
         return {
             agentRunId: agentRunId.value || undefined,
             requestId: requestId.value || undefined,
+            traceId: traceId.value || undefined,
             status: finalStatus,
             currentStep: currentStep.value,
             events: [...events.value],
             summary: summary.value ? { ...summary.value } : null,
             errorCode: errorCode.value || undefined,
             errorMessage: errorMessage.value || undefined,
+            errorRootCause: errorRootCause.value ?? undefined,
             createdAt: Date.now(),
         }
     }
@@ -663,10 +721,12 @@ export function useAgentRun() {
         events.value = [...snapshot.events]
         currentStep.value = snapshot.currentStep
         requestId.value = snapshot.requestId || ''
+        traceId.value = snapshot.traceId || ''
         agentRunId.value = snapshot.agentRunId || ''
         summary.value = snapshot.summary ? { ...snapshot.summary } : null
         errorCode.value = snapshot.errorCode || ''
         errorMessage.value = snapshot.errorMessage || ''
+        errorRootCause.value = normalizeAgentErrorRootCause(snapshot.errorRootCause) ?? null
     }
 
     // 页面卸载只断开 SSE 订阅，绝不向后端发取消请求
@@ -678,7 +738,9 @@ export function useAgentRun() {
         answer,
         errorCode,
         errorMessage,
+        errorRootCause,
         requestId,
+        traceId,
         agentRunId,
         currentStep,
         maxModelTurns,

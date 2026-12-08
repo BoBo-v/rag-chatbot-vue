@@ -1,5 +1,5 @@
 import { db, type DBAgentMessage, type DBAgentSession, type DBAgentStoredExecution, type DBAgentRunSummary } from '../db'
-import { isAgentProfileId, isAgentProviderId, type AgentAuxiliaryWorkbookBinding, type AgentProfileId, type AgentProviderId, type AgentRequestMessage, type AgentWorkbookArtifact } from './agent'
+import { isAgentProfileId, isAgentProviderId, normalizeAgentErrorRootCause, type AgentAuxiliaryWorkbookBinding, type AgentProfileId, type AgentProviderId, type AgentRequestMessage, type AgentWorkbookArtifact } from './agent'
 
 export type AgentStoredExecution = DBAgentStoredExecution
 export type AgentRunSummary = DBAgentRunSummary
@@ -175,15 +175,19 @@ function sanitizeExecution(execution?: AgentStoredExecution): DBAgentStoredExecu
     if (!execution) return undefined
     try {
         const raw = JSON.parse(JSON.stringify(execution))
+        const traceId = typeof raw.traceId === 'string' && raw.traceId.trim() ? raw.traceId.trim() : undefined
+        const errorRootCause = normalizeAgentErrorRootCause(raw.errorRootCause)
         return {
             agentRunId: typeof raw.agentRunId === 'string' ? raw.agentRunId : undefined,
             requestId: typeof raw.requestId === 'string' ? raw.requestId : undefined,
+            ...(traceId ? { traceId } : {}),
             status: ['completed', 'failed', 'cancelled'].includes(raw.status) ? raw.status : 'completed',
             currentStep: typeof raw.currentStep === 'number' && Number.isFinite(raw.currentStep) ? raw.currentStep : 1,
             events: Array.isArray(raw.events) ? raw.events : [],
             summary: raw.summary && typeof raw.summary === 'object' ? raw.summary : null,
             errorCode: typeof raw.errorCode === 'string' ? raw.errorCode : undefined,
             errorMessage: typeof raw.errorMessage === 'string' ? raw.errorMessage : undefined,
+            ...(errorRootCause ? { errorRootCause } : {}),
             createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
         }
     } catch (err) {
@@ -215,15 +219,21 @@ function toStoredMessage(row: DBAgentMessage): AgentStoredMessage {
     let execution: AgentStoredExecution | undefined = undefined
     if (row.execution) {
         try {
+            const traceId = typeof row.execution.traceId === 'string' && row.execution.traceId.trim()
+                ? row.execution.traceId.trim()
+                : undefined
+            const errorRootCause = normalizeAgentErrorRootCause(row.execution.errorRootCause)
             execution = {
                 agentRunId: row.execution.agentRunId,
                 requestId: row.execution.requestId,
+                ...(traceId ? { traceId } : {}),
                 status: row.execution.status || 'completed',
                 currentStep: row.execution.currentStep || 1,
                 events: Array.isArray(row.execution.events) ? row.execution.events : [],
                 summary: row.execution.summary || null,
                 errorCode: row.execution.errorCode,
                 errorMessage: row.execution.errorMessage,
+                ...(errorRootCause ? { errorRootCause } : {}),
                 createdAt: row.execution.createdAt || row.createdAt,
             }
         } catch {

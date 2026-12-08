@@ -594,6 +594,33 @@
             <div>
               <strong>{{ agent.errorCode.value || 'AGENT_FAILED' }}</strong>
               <p>{{ displayErrorMessage }}</p>
+              <div
+                v-if="agent.errorRootCause.value || agent.traceId.value"
+                class="agent-error-attribution"
+              >
+                <span v-if="formatRootCauseLocation(agent.errorRootCause.value)" class="attribution-location">
+                  定位：{{ formatRootCauseLocation(agent.errorRootCause.value) }}
+                </span>
+                <span
+                  v-if="agent.errorRootCause.value?.causeCode"
+                  class="attribution-cause-code"
+                  :title="agent.errorRootCause.value.causeCode"
+                >
+                  {{ agent.errorRootCause.value.causeCode }}
+                </span>
+                <button
+                  v-if="agent.traceId.value"
+                  type="button"
+                  class="attribution-trace-btn"
+                  :class="{ copied: copiedMetaKey === 'live-trace' }"
+                  :title="`点击复制完整 Trace ID: ${agent.traceId.value}`"
+                  @click="copyMetaId('live-trace', agent.traceId.value, 'Trace ID')"
+                >
+                  <span>Trace: {{ compactId(agent.traceId.value) }}</span>
+                  <Check v-if="copiedMetaKey === 'live-trace'" :size="11" aria-hidden="true" />
+                  <Copy v-else :size="11" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <button type="button" :disabled="!canRetry" @click="retryLastTask">
               <RotateCcw :size="15" aria-hidden="true" />
@@ -903,15 +930,80 @@
           </article>
         </div>
 
-        <div v-if="displayedExecution.requestId" class="agent-run-meta">
-          <div class="agent-meta-card">
-            <span class="meta-label">Request ID</span>
-            <span class="meta-val" :title="displayedExecution.requestId">{{ compactId(displayedExecution.requestId) }}</span>
-          </div>
-          <div class="agent-meta-card">
-            <span class="meta-label">Run ID</span>
-            <span class="meta-val" :title="displayedExecution.agentRunId">{{ compactId(displayedExecution.agentRunId) }}</span>
-          </div>
+        <div
+          v-if="!displayedExecution.isLive && displayedExecution.status === 'failed' && displayedExecution.errorRootCause"
+          class="agent-error-attribution is-history-panel"
+        >
+          <span v-if="formatRootCauseLocation(displayedExecution.errorRootCause)" class="attribution-location">
+            定位：{{ formatRootCauseLocation(displayedExecution.errorRootCause) }}
+          </span>
+          <span
+            v-if="displayedExecution.errorRootCause.causeCode"
+            class="attribution-cause-code"
+            :title="displayedExecution.errorRootCause.causeCode"
+          >
+            {{ displayedExecution.errorRootCause.causeCode }}
+          </span>
+          <button
+            v-if="displayedExecution.traceId"
+            type="button"
+            class="attribution-trace-btn"
+            :class="{ copied: copiedMetaKey === 'history-trace' }"
+            :title="`点击复制完整 Trace ID: ${displayedExecution.traceId}`"
+            @click="copyMetaId('history-trace', displayedExecution.traceId, 'Trace ID')"
+          >
+            <span>Trace: {{ compactId(displayedExecution.traceId) }}</span>
+            <Check v-if="copiedMetaKey === 'history-trace'" :size="11" aria-hidden="true" />
+            <Copy v-else :size="11" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div v-if="displayedExecution.requestId || displayedExecution.traceId || displayedExecution.agentRunId" class="agent-run-meta">
+          <button
+            v-if="displayedExecution.traceId"
+            type="button"
+            class="agent-meta-card is-copyable"
+            :class="{ copied: copiedMetaKey === 'traceId' }"
+            :title="`点击复制完整 Trace ID: ${displayedExecution.traceId}`"
+            @click="copyMetaId('traceId', displayedExecution.traceId, 'Trace ID')"
+          >
+            <span class="meta-label-row">
+              <span class="meta-label">Trace ID</span>
+              <Check v-if="copiedMetaKey === 'traceId'" :size="11" class="meta-copy-icon" aria-hidden="true" />
+              <Copy v-else :size="11" class="meta-copy-icon" aria-hidden="true" />
+            </span>
+            <span class="meta-val">{{ compactId(displayedExecution.traceId) }}</span>
+          </button>
+          <button
+            v-if="displayedExecution.requestId"
+            type="button"
+            class="agent-meta-card is-copyable"
+            :class="{ copied: copiedMetaKey === 'requestId' }"
+            :title="`点击复制完整 Request ID: ${displayedExecution.requestId}`"
+            @click="copyMetaId('requestId', displayedExecution.requestId, 'Request ID')"
+          >
+            <span class="meta-label-row">
+              <span class="meta-label">Request ID</span>
+              <Check v-if="copiedMetaKey === 'requestId'" :size="11" class="meta-copy-icon" aria-hidden="true" />
+              <Copy v-else :size="11" class="meta-copy-icon" aria-hidden="true" />
+            </span>
+            <span class="meta-val">{{ compactId(displayedExecution.requestId) }}</span>
+          </button>
+          <button
+            v-if="displayedExecution.agentRunId"
+            type="button"
+            class="agent-meta-card is-copyable"
+            :class="{ copied: copiedMetaKey === 'agentRunId' }"
+            :title="`点击复制完整 Run ID: ${displayedExecution.agentRunId}`"
+            @click="copyMetaId('agentRunId', displayedExecution.agentRunId, 'Run ID')"
+          >
+            <span class="meta-label-row">
+              <span class="meta-label">Run ID</span>
+              <Check v-if="copiedMetaKey === 'agentRunId'" :size="11" class="meta-copy-icon" aria-hidden="true" />
+              <Copy v-else :size="11" class="meta-copy-icon" aria-hidden="true" />
+            </span>
+            <span class="meta-val">{{ compactId(displayedExecution.agentRunId) }}</span>
+          </button>
           <div v-if="displayedExecution.summary" class="agent-meta-card">
             <span class="meta-label">调用统计</span>
             <span class="meta-val">{{ displayedExecution.summary.modelTurns }} 轮次 / {{ displayedExecution.summary.toolCallCount }} 工具</span>
@@ -1071,7 +1163,9 @@ import {
   fetchAgentProfiles,
   type AgentProfileInfo,
   loadAgentAccessKey,
+  normalizeAgentErrorRootCause,
   saveAgentAccessKey,
+  type AgentErrorRootCause,
   type AgentEvent,
   type AgentProviderId,
   type AgentProfileId,
@@ -1259,6 +1353,63 @@ const pendingModelKey = ref('')
 const promptTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const { show: showToast } = useToast()
 const copiedMsgId = ref<string | null>(null)
+const copiedMetaKey = ref<string | null>(null)
+let copiedMetaTimer: ReturnType<typeof setTimeout> | null = null
+
+const TRACE_COMPONENT_LABELS: Record<string, string> = {
+  http_gateway: '请求网关',
+  agent_runner: '规划引擎',
+  llm_http: '模型请求',
+  llm_parser: '协议解析',
+  tool_validator: '参数校验',
+  tool_exec: '工具执行',
+  excel_worker: '表格引擎',
+  excel_python: '媒体保留引擎',
+  hitl_gate: '审批门禁',
+  workbook_commit: '工作簿提交',
+}
+
+const TRACE_STAGE_LABELS: Record<string, string> = {
+  connect: '建立连接',
+  headers: '响应头',
+  ttft: '首包等待',
+  stream_read: '流式读取',
+  json_parse: 'JSON 解析',
+  ajv_validate: 'Schema 校验',
+  python_spawn: 'Python 引擎',
+  cas_commit: '版本提交',
+}
+
+function formatRootCauseSegment(value: string | undefined, labels: Record<string, string>): string {
+  if (!value) return ''
+  const label = labels[value]
+  return label ? `${label} (${value})` : value
+}
+
+function formatRootCauseLocation(rootCause?: AgentErrorRootCause | null): string {
+  if (!rootCause) return ''
+  const parts = [
+    formatRootCauseSegment(rootCause.component, TRACE_COMPONENT_LABELS),
+    formatRootCauseSegment(rootCause.stage, TRACE_STAGE_LABELS),
+  ].filter(Boolean)
+  return parts.join(' · ')
+}
+
+function copyMetaId(key: string, value: string, label: string): void {
+  if (!value) return
+  navigator.clipboard.writeText(value).then(() => {
+    copiedMetaKey.value = key
+    showToast(`已复制 ${label}`, 'success', 2000)
+    if (copiedMetaTimer) clearTimeout(copiedMetaTimer)
+    copiedMetaTimer = setTimeout(() => {
+      if (copiedMetaKey.value === key) {
+        copiedMetaKey.value = null
+      }
+    }, 2000)
+  }).catch(() => {
+    showToast('复制失败，请手动选择复制', 'error')
+  })
+}
 
 function copyMessageContent(id: string, text: string, role: 'assistant' | 'user' = 'assistant') {
   if (!text) return
@@ -1293,6 +1444,10 @@ watch(
 )
 
 onUnmounted(() => {
+  if (copiedMetaTimer) {
+    clearTimeout(copiedMetaTimer)
+    copiedMetaTimer = null
+  }
   clearSnapshots()
 })
 
@@ -1651,14 +1806,24 @@ const displayedExecution = computed(() => {
       currentStep: agent.currentStep.value,
       maxModelTurns: agent.maxModelTurns.value || defaultMaxTurns,
       requestId: agent.requestId.value,
+      traceId: agent.traceId.value,
       agentRunId: agent.agentRunId.value,
       summary: agent.summary.value,
+      errorRootCause: agent.errorRootCause.value,
     }
   }
   const snapshot = activeExecutionSnapshot.value
   if (snapshot) {
     const startedEvent = snapshot.events.find(e => e.type === 'agent_started')
     const recordedMaxTurns = Number(startedEvent?.data?.maxModelTurns) || defaultMaxTurns
+    const fallbackTraceEvent = snapshot.events.find(
+      e => (e.type === 'agent_started' || e.type === 'run_failed' || e.type === 'agent_failed')
+        && typeof e.data?.traceId === 'string'
+        && e.data.traceId.trim().length > 0,
+    )
+    const fallbackTraceId = typeof fallbackTraceEvent?.data?.traceId === 'string'
+      ? fallbackTraceEvent.data.traceId.trim()
+      : ''
     return {
       isLive: false,
       status: snapshot.status,
@@ -1666,8 +1831,10 @@ const displayedExecution = computed(() => {
       currentStep: snapshot.currentStep,
       maxModelTurns: recordedMaxTurns,
       requestId: snapshot.requestId || '',
+      traceId: snapshot.traceId || fallbackTraceId,
       agentRunId: snapshot.agentRunId || '',
       summary: snapshot.summary || null,
+      errorRootCause: normalizeAgentErrorRootCause(snapshot.errorRootCause) ?? null,
     }
   }
   return {
@@ -1677,8 +1844,10 @@ const displayedExecution = computed(() => {
     currentStep: agent.currentStep.value,
     maxModelTurns: agent.maxModelTurns.value || defaultMaxTurns,
     requestId: agent.requestId.value,
+    traceId: agent.traceId.value,
     agentRunId: agent.agentRunId.value,
     summary: agent.summary.value,
+    errorRootCause: agent.errorRootCause.value,
   }
 })
 
@@ -4041,6 +4210,73 @@ textarea:disabled {
   background: rgba(255, 255, 255, 0.1);
 }
 
+/* 报错归因摘要条与 Trace 一键复制 */
+.agent-error-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.agent-error-attribution.is-history-panel {
+  margin-top: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.attribution-location {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.attribution-cause-code {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--danger-border);
+  background: var(--bg-surface);
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.attribution-trace-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all var(--motion-fast) ease;
+}
+
+.attribution-trace-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.attribution-trace-btn.copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* ─── 任务输入框 (Composer) ────────────────────── */
 .agent-composer {
   display: flex;
@@ -4466,6 +4702,40 @@ textarea:disabled {
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
+  text-align: left;
+  min-width: 0;
+}
+
+.agent-meta-card.is-copyable {
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+
+.agent-meta-card.is-copyable:hover,
+.agent-meta-card.is-copyable.copied {
+  border-color: var(--accent);
+}
+
+.meta-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.meta-label-row .meta-label {
+  margin-bottom: 0;
+}
+
+.meta-copy-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.agent-meta-card.is-copyable:hover .meta-copy-icon,
+.agent-meta-card.is-copyable.copied .meta-copy-icon {
+  color: var(--accent);
 }
 
 .meta-label {

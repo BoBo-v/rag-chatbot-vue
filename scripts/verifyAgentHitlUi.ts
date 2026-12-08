@@ -10,7 +10,17 @@ const distDir = path.resolve(__dirname, '../dist')
 
 console.log('=== 开始执行 Agent HITL 审批流与关键状态机回归 Playwright 验证 ===\n')
 
-type ScenarioMode = 'hitl-edit' | 'cancel-running' | 'disconnect-then-approve' | 'retry-failed' | 'streaming-multi-turn'
+type ScenarioMode =
+    | 'hitl-edit'
+    | 'cancel-running'
+    | 'disconnect-then-approve'
+    | 'retry-failed'
+    | 'streaming-multi-turn'
+    | 'reconnect-failed-snapshot'
+
+const TRACE_ID_FAIL_1 = 'trace000000000000000000000000001'
+const TRACE_ID_FAIL_2 = 'trace000000000000000000000000002'
+const TRACE_ID_RECONNECT_FAIL = '11112222333344445555666677778888'
 
 async function setupMocking(page: Page, mode: ScenarioMode) {
     let runCounter = 0
@@ -91,9 +101,16 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                 idempotencyKey: req.headers()['idempotency-key'] ?? body.idempotencyKey ?? null,
                 agentTurnId: body.agentTurnId,
             })
+            const createTraceId = mode === 'retry-failed'
+                ? (runCounter === 1 ? TRACE_ID_FAIL_1 : TRACE_ID_FAIL_2)
+                : `trace-${mode}-${runCounter}`.padEnd(32, '0').slice(0, 32)
             return route.fulfill({
                 status: 202,
                 contentType: 'application/json',
+                headers: {
+                    'X-Trace-Id': createTraceId,
+                    'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                },
                 body: JSON.stringify({
                     created: true,
                     run: {
@@ -108,6 +125,7 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                         lastSequence: 0,
                         errorCode: null,
                         errorMessage: null,
+                        traceId: createTraceId,
                         createdAt: '2026-12-04T06:00:00Z',
                         startedAt: null,
                         finishedAt: null,
@@ -121,6 +139,45 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
         const runMatch = url.match(/\/api\/agent\/runs\/([^/]+)$/)
         if (runMatch && req.method() === 'GET') {
             const runId = decodeURIComponent(runMatch[1])
+            if (mode === 'reconnect-failed-snapshot') {
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    headers: {
+                        'X-Trace-Id': TRACE_ID_RECONNECT_FAIL,
+                        'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                    },
+                    body: JSON.stringify({
+                        run: {
+                            runId,
+                            runType: 'agent',
+                            sessionId: 'sess-reconnect-fail',
+                            turnId: 'turn-reconnect-fail',
+                            status: 'failed',
+                            provider: 'ollama',
+                            model: 'qwen2.5:7b',
+                            outputText: '',
+                            lastSequence: 2,
+                            errorCode: 'VERSION_CONFLICT',
+                            errorMessage: '工作簿版本冲突。',
+                            traceId: TRACE_ID_RECONNECT_FAIL,
+                            rootCause: {
+                                component: 'workbook_commit',
+                                stage: 'commit',
+                                errorCode: 'VERSION_CONFLICT',
+                                upstreamHost: 'hidden-host.internal',
+                                stderrTail: 'sensitive stderr',
+                                stack: 'Error: hidden stack',
+                            },
+                            createdAt: '2026-12-04T06:00:00Z',
+                            startedAt: '2026-12-04T06:00:01Z',
+                            finishedAt: '2026-12-04T06:00:03Z',
+                            cancelRequestedAt: null,
+                        },
+                        pendingApproval: null,
+                    }),
+                })
+            }
             const isWaiting = (mode === 'hitl-edit' || mode === 'disconnect-then-approve') && !approvalResolved
             const isRunning = mode === 'cancel-running' && !cancelRequested
             return route.fulfill({
@@ -445,6 +502,44 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                 })
             }
 
+            if (mode === 'reconnect-failed-snapshot') {
+                const events = [
+                    {
+                        id: 1,
+                        event: 'agent_started',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 1,
+                            type: 'agent_started',
+                            timestamp: '2026-12-04T06:00:01Z',
+                            data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8, traceId: TRACE_ID_RECONNECT_FAIL },
+                        },
+                    },
+                    {
+                        id: 2,
+                        event: 'run_failed',
+                        data: {
+                            version: 1,
+                            runId,
+                            sequence: 2,
+                            type: 'run_failed',
+                            timestamp: '2026-12-04T06:00:03Z',
+                            data: { step: 1, code: 'VERSION_CONFLICT', message: '工作簿版本冲突。', traceId: TRACE_ID_RECONNECT_FAIL },
+                        },
+                    },
+                ].filter(ev => ev.id > afterSeq)
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'text/event-stream; charset=utf-8',
+                    headers: {
+                        'X-Trace-Id': TRACE_ID_RECONNECT_FAIL,
+                        'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                    },
+                    body: events.map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
+                })
+            }
+
             if (mode === 'retry-failed') {
                 const isFirstAttempt = runCounter === 1
                 const events = isFirstAttempt
@@ -458,7 +553,7 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                                 sequence: 1,
                                 type: 'agent_started',
                                 timestamp: '2026-12-04T06:00:01Z',
-                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8, traceId: TRACE_ID_FAIL_1 },
                             },
                         },
                         {
@@ -470,7 +565,21 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                                 sequence: 2,
                                 type: 'run_failed',
                                 timestamp: '2026-12-04T06:00:02Z',
-                                data: { step: 1, code: 'MODEL_TIMEOUT', message: '首次运行超时。' },
+                                data: {
+                                    step: 1,
+                                    code: 'MODEL_TIMEOUT',
+                                    message: '首次运行超时。',
+                                    traceId: TRACE_ID_FAIL_1,
+                                    rootCause: {
+                                        component: 'llm_http',
+                                        stage: 'stream_read',
+                                        errorCode: 'MODEL_TIMEOUT',
+                                        causeCode: 'UND_ERR_BODY_TIMEOUT',
+                                        upstreamHost: 'secret-upstream.internal',
+                                        stderrTail: 'sensitive stderr',
+                                        stack: 'Error: sensitive stack',
+                                    },
+                                },
                             },
                         },
                     ]
@@ -484,7 +593,7 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                                 sequence: 1,
                                 type: 'agent_started',
                                 timestamp: '2026-12-04T06:00:03Z',
-                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8 },
+                                data: { step: 0, provider: 'ollama', model: 'qwen2.5:7b', maxModelTurns: 8, traceId: TRACE_ID_FAIL_2 },
                             },
                         },
                         {
@@ -508,13 +617,17 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
                                 sequence: 3,
                                 type: 'run_completed',
                                 timestamp: '2026-12-04T06:00:05Z',
-                                data: { step: 1, finishReason: 'stop', modelTurns: 1, toolCallCount: 0 },
+                                data: { step: 1, finishReason: 'stop', modelTurns: 1, toolCallCount: 0, traceId: TRACE_ID_FAIL_2 },
                             },
                         },
                     ]
                 return route.fulfill({
                     status: 200,
                     contentType: 'text/event-stream; charset=utf-8',
+                    headers: {
+                        'X-Trace-Id': isFirstAttempt ? TRACE_ID_FAIL_1 : TRACE_ID_FAIL_2,
+                        'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                    },
                     body: events.filter(ev => ev.id > afterSeq).map(ev => `id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''),
                 })
             }
@@ -806,9 +919,9 @@ async function main() {
             console.log('✓ 场景 3 通过: 挂起断流保活审批卡片、submitApproval 补连 SSE 及完整落库')
         }
 
-        // 场景 4：失败后点击「重新运行」刷新 agentTurnId 与 Idempotency-Key
+        // 场景 4：失败后归因展示、Trace 一键复制与「重新运行」刷新 agentTurnId / Idempotency-Key / 清空旧归因
         {
-            const context = await browser.newContext()
+            const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
             const page = await context.newPage()
             const tracker = await setupMocking(page, 'retry-failed')
 
@@ -819,15 +932,32 @@ async function main() {
             await page.click('button[aria-label="运行任务"]')
             await page.waitForSelector('.agent-run-message.is-error')
 
+            const attrText = await page.textContent('.agent-run-message.is-error .agent-error-attribution')
+            assert.ok(attrText?.includes('模型请求 (llm_http)') && attrText?.includes('流式读取 (stream_read)'), `expected localized rootCause in error card, got ${attrText}`)
+            assert.ok(attrText?.includes('UND_ERR_BODY_TIMEOUT'), `expected causeCode pill, got ${attrText}`)
+            assert.ok(!attrText?.includes('secret-upstream.internal') && !attrText?.includes('sensitive'), 'non-whitelisted fields must not render')
+
+            await page.click('.agent-run-message.is-error .attribution-trace-btn')
+            await page.waitForSelector('.agent-run-message.is-error .attribution-trace-btn.copied')
+            const copiedTrace = await page.evaluate(() => navigator.clipboard.readText())
+            assert.equal(copiedTrace, TRACE_ID_FAIL_1, 'clicking Trace button should copy full 32-char traceId')
+
+            const metaTraceText = await page.textContent('.agent-run-meta')
+            assert.ok(metaTraceText?.includes('Trace ID') && metaTraceText?.includes('trace000...000001'), `expected Trace ID card in agent-run-meta, got ${metaTraceText}`)
+
             await page.click('.agent-run-message.is-error button:has-text("重新运行")')
             await page.waitForSelector('.agent-message.is-assistant:has-text("重试后执行成功。")')
+
+            const metaTraceAfterRetry = await page.textContent('.agent-run-meta')
+            assert.ok(metaTraceAfterRetry?.includes('trace000...000002'), `expected new traceId after retry, got ${metaTraceAfterRetry}`)
+            assert.equal(await page.locator('.agent-error-attribution.is-history-panel').count(), 0, 'completed retry must not show old error attribution')
 
             const runs = tracker.getResult().createdRuns
             assert.equal(runs.length, 2, `expected 2 POST /api/agent/runs requests, got ${runs.length}`)
             assert.notEqual(runs[0]?.idempotencyKey, runs[1]?.idempotencyKey, 'retry must refresh Idempotency-Key')
             assert.notEqual(runs[0]?.agentTurnId, runs[1]?.agentTurnId, 'retry must refresh agentTurnId')
             await context.close()
-            console.log('✓ 场景 4 通过: 失败后点击重新运行生成全新幂等键')
+            console.log('✓ 场景 4 通过: 失败归因展示、Trace 一键复制与重新运行清空旧归因')
         }
 
         // 场景 5：多轮流式 text_delta 消费、model_started 清空草稿防粘连、时间轴不刷屏
@@ -851,6 +981,55 @@ async function main() {
             assert.ok(!activityText?.includes('正在生成答复'), `timeline must filter out text_delta cards: ${activityText}`)
             await context.close()
             console.log('✓ 场景 5 通过: 多轮 text_delta 流式消费、防过渡文案粘连与时间轴过滤')
+        }
+
+        // 场景 6：attachExistingRun 断线重连拉取失败快照时恢复 traceId 与 errorRootCause 并过滤非白名单字段
+        {
+            const context = await browser.newContext()
+            const page = await context.newPage()
+            await setupMocking(page, 'reconnect-failed-snapshot')
+
+            await page.goto(appUrl)
+            await page.waitForLoadState('domcontentloaded')
+
+            await page.evaluate(async () => {
+                await new Promise<void>((resolve, reject) => {
+                    const req = indexedDB.open('ai-chat-db')
+                    req.onerror = () => reject(req.error)
+                    req.onsuccess = () => {
+                        const tx = req.result.transaction(['agentSessions', 'agentMessages'], 'readwrite')
+                        tx.objectStore('agentSessions').put({
+                            id: 'sess-reconnect-fail',
+                            title: '断线重连失败快照恢复',
+                            provider: 'ollama',
+                            model: 'qwen2.5:7b',
+                            agentProfile: 'excel-agent-v1',
+                            activeRunId: 'run-reconnect-fail-1',
+                            createdAt: 1740000000000,
+                            updatedAt: 1740000005000,
+                        })
+                        tx.objectStore('agentMessages').put({
+                            id: 'msg-reconnect-u1',
+                            sessionId: 'sess-reconnect-fail',
+                            role: 'user',
+                            content: '提交工作簿修改',
+                            createdAt: 1740000001000,
+                        })
+                        tx.oncomplete = () => resolve()
+                    }
+                })
+            })
+
+            await openAgentWorkspace(page)
+            await page.waitForSelector('.agent-run-message.is-error')
+
+            const reconnectAttr = await page.textContent('.agent-run-message.is-error .agent-error-attribution')
+            assert.ok(reconnectAttr?.includes('工作簿提交 (workbook_commit)'), `expected workbook_commit attribution from snapshot, got ${reconnectAttr}`)
+            assert.ok(reconnectAttr?.includes('11112222...778888'), `expected traceId from snapshot, got ${reconnectAttr}`)
+            assert.ok(!reconnectAttr?.includes('hidden-host.internal'), 'snapshot rootCause must strip non-whitelisted fields')
+
+            await context.close()
+            console.log('✓ 场景 6 通过: attachExistingRun 断线重连拉取失败快照恢复 traceId 与脱敏 rootCause')
         }
 
         console.log('\n✅ Agent HITL 审批流与关键状态机回归 Playwright 验证全部通过！')

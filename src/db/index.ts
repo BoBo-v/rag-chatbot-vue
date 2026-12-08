@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import type { GenerationRunStatus, MessageStatus, RagContextInfo } from '../types/chat'
 import type { ComparisonRunStatus, ModelRuntimeConfig } from '../types/model'
-import type { AgentEvent, AgentUsage, AgentWorkbookArtifact } from '../services/agent'
+import type { AgentErrorRootCause, AgentEvent, AgentUsage, AgentWorkbookArtifact } from '../services/agent'
 
 // 这个文件集中定义 IndexedDB 的表结构。
 // Dexie 是 IndexedDB 的封装库，可以把浏览器本地数据库当成类型化的表来操作。
@@ -153,17 +153,20 @@ export interface DBAgentRunSummary {
     filename?: string
     newRevision?: number
     artifactFileId?: string
+    traceId?: string
 }
 
 export interface DBAgentStoredExecution {
     agentRunId?: string
     requestId?: string
+    traceId?: string
     status: 'completed' | 'failed' | 'cancelled'
     currentStep: number
     events: AgentEvent[]
     summary?: DBAgentRunSummary | null
     errorCode?: string
     errorMessage?: string
+    errorRootCause?: AgentErrorRootCause
     createdAt: number
 }
 

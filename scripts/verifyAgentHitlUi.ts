@@ -17,10 +17,12 @@ type ScenarioMode =
     | 'retry-failed'
     | 'streaming-multi-turn'
     | 'reconnect-failed-snapshot'
+    | 'create-run-http-error'
 
 const TRACE_ID_FAIL_1 = 'trace000000000000000000000000001'
 const TRACE_ID_FAIL_2 = 'trace000000000000000000000000002'
 const TRACE_ID_RECONNECT_FAIL = '11112222333344445555666677778888'
+const TRACE_ID_CREATE_HTTP_ERR = 'err00000000000000000000000000500'
 
 async function setupMocking(page: Page, mode: ScenarioMode) {
     let runCounter = 0
@@ -93,6 +95,20 @@ async function setupMocking(page: Page, mode: ScenarioMode) {
         }
 
         if (url.endsWith('/api/agent/runs') && req.method() === 'POST') {
+            if (mode === 'create-run-http-error') {
+                return route.fulfill({
+                    status: 500,
+                    contentType: 'application/json',
+                    headers: {
+                        'X-Trace-Id': TRACE_ID_CREATE_HTTP_ERR,
+                        'Access-Control-Expose-Headers': 'X-Request-Id, X-Trace-Id',
+                    },
+                    body: JSON.stringify({
+                        code: 'INTERNAL_ERROR',
+                        error: '模拟建单接口 500 异常。',
+                    }),
+                })
+            }
             runCounter += 1
             const runId = `run-${mode}-${runCounter}`
             const body = JSON.parse(req.postData() || '{}') as { agentTurnId?: string; idempotencyKey?: string }
@@ -1030,6 +1046,31 @@ async function main() {
 
             await context.close()
             console.log('✓ 场景 6 通过: attachExistingRun 断线重连拉取失败快照恢复 traceId 与脱敏 rootCause')
+        }
+
+        // 场景 7：POST /api/agent/runs 直接返回 500 时，依然从响应头捕获 X-Trace-Id 并展示在错误卡片上
+        {
+            const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
+            const page = await context.newPage()
+            await setupMocking(page, 'create-run-http-error')
+
+            await page.goto(appUrl)
+            await openAgentWorkspace(page)
+
+            await page.fill('textarea[aria-label="Agent 任务"]', '触发建单 500 捕获 X-Trace-Id')
+            await page.click('button[aria-label="运行任务"]')
+            await page.waitForSelector('.agent-run-message.is-error')
+
+            const errAttrText = await page.textContent('.agent-run-message.is-error .agent-error-attribution')
+            assert.ok(errAttrText?.includes('err00000...000500'), `expected X-Trace-Id on HTTP 500 error card, got ${errAttrText}`)
+
+            await page.click('.agent-run-message.is-error .attribution-trace-btn')
+            await page.waitForSelector('.agent-run-message.is-error .attribution-trace-btn.copied')
+            const copied = await page.evaluate(() => navigator.clipboard.readText())
+            assert.equal(copied, TRACE_ID_CREATE_HTTP_ERR, 'HTTP 500 error card should copy full X-Trace-Id from response header')
+
+            await context.close()
+            console.log('✓ 场景 7 通过: 建单接口直接返回 4xx/5xx 时仍捕获响应头 X-Trace-Id 并支持复制')
         }
 
         console.log('\n✅ Agent HITL 审批流与关键状态机回归 Playwright 验证全部通过！')

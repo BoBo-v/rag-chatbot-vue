@@ -345,9 +345,9 @@ export async function createPersistentAgentRun(
         throw normalizeNetworkError(error, options.signal)
     }
 
-    if (!response.ok) throw await toApiError(response)
     const headerTraceId = readTraceIdHeader(response)
     if (headerTraceId) options.onTraceId?.(headerTraceId)
+    if (!response.ok) throw await toApiError(response)
     const payload = await readJson<CreatePersistentAgentRunResult>(response)
     if (!payload || !payload.run || typeof payload.created !== 'boolean') {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', '创建 Agent 后台任务返回格式不正确。')
@@ -373,8 +373,9 @@ export async function getPersistentAgentRun(
         throw normalizeNetworkError(error, options.signal)
     }
 
-    if (!response.ok) throw await toApiError(response)
     const headerTraceId = readTraceIdHeader(response)
+    if (headerTraceId) options.onTraceId?.(headerTraceId)
+    if (!response.ok) throw await toApiError(response)
     const payload = await readJson<GetPersistentAgentRunResult>(response)
     if (!payload || !payload.run) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', '查询 Agent 任务快照返回格式不正确。')
@@ -409,9 +410,9 @@ export async function streamPersistentAgentRunEvents(
         throw normalizeNetworkError(error, options.signal)
     }
 
-    if (!response.ok) throw await toApiError(response)
     const headerTraceId = readTraceIdHeader(response)
     if (headerTraceId) options.onTraceId?.(headerTraceId)
+    if (!response.ok) throw await toApiError(response)
     if (!response.headers.get('content-type')?.includes('text/event-stream')) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 事件接口没有返回预期的 SSE 事件流。')
     }
@@ -509,9 +510,9 @@ export async function streamAgentRun(
         throw normalizeNetworkError(error, options.signal)
     }
 
-    if (!response.ok) throw await toApiError(response)
     const headerTraceId = readTraceIdHeader(response)
     if (headerTraceId) options.onTraceId?.(headerTraceId)
+    if (!response.ok) throw await toApiError(response)
     if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
         throw new AgentClientError('AGENT_PROTOCOL_ERROR', 'Agent 接口没有返回预期的 NDJSON 事件流。')
     }

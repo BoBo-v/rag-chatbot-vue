@@ -87,6 +87,9 @@ export async function openaiStream(
 
     if (!res.ok) {
         const errText = await res.text()
+        if (res.headers.get('X-Dev-Proxy-Blocked')) {
+            throw new Error(`本地开发代理已拦截目标地址（${errText}）。如需调试内网或自定义网关，请在前端 .env.local 配置 VITE_AI_PROXY_ALLOWED_HOSTS。`)
+        }
         throw new Error(`OpenAI error ${res.status} from ${openAIDisplayEndpoint(runtime.baseUrl, '/v1/chat/completions')}: ${errText}`)
     }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
+  Activity,
   ArrowRight,
   Bot,
   Check,
@@ -10,14 +11,15 @@ import {
   Cpu,
   Database,
   ExternalLink,
+  FileSpreadsheet,
   Flame,
   Layers,
   Lock,
   MessageSquare,
   Moon,
-  Network,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Sparkles,
   Sun,
   Terminal,
@@ -63,8 +65,8 @@ function toggleTheme() {
   settings.theme = isLightMode.value ? 'dark' : 'light'
 }
 
-// ── 场景切换：企业工单排障 vs 个人私有知识库 ──
-type Scenario = 'enterprise' | 'personal'
+// ── 场景切换：企业工单排障 vs Excel 智能数据工程 vs 私有知识库合规 ──
+type Scenario = 'enterprise' | 'excel' | 'personal'
 const activeScenario = ref<Scenario>('enterprise')
 
 // ── 展台当前选中的工作台 Tab ──
@@ -73,35 +75,19 @@ const activeMockTab = ref<MockupTab>('chat')
 
 // ── 复制交互状态 ──
 const copiedWeChat = ref(false)
-const copiedCommand = ref(false)
 
 const authorInfo = {
   name: 'AI Chat 架构作者',
-  role: '全栈 AI 开发者 · 专注于本地模型工程化落地',
+  role: '全栈 AI 工程开发者 · 专注本地优先 RAG、受控 Agent 与隐私网关落地',
   wechat: 'zhanglaoshi117',
   email: '', // 邮箱先隐藏
 }
-
-const deployCommand = `git clone https://github.com/your-username/ai-chat.git
-# 启动本地 Fastify 高性能后端 (支持图片 OCR 与向量库)
-cd node-Fastify && npm install && npm run dev:server
-# 启动前端工作台
-cd ../ai-chat && npm install && npm run dev`
 
 function handleCopyWeChat() {
   navigator.clipboard.writeText(authorInfo.wechat).then(() => {
     copiedWeChat.value = true
     setTimeout(() => {
       copiedWeChat.value = false
-    }, 2200)
-  })
-}
-
-function handleCopyCommand() {
-  navigator.clipboard.writeText(deployCommand).then(() => {
-    copiedCommand.value = true
-    setTimeout(() => {
-      copiedCommand.value = false
     }, 2200)
   })
 }
@@ -117,13 +103,22 @@ function scrollToSection(id: string) {
   }
 }
 
-// 模拟打字机微动效
+// 模拟 Agent HITL 审批与续跑微动效
 const isSimulatingThinking = ref(false)
+const hitlSimulatedState = ref<'pending' | 'approved'>('pending')
 function triggerAgentSimulation() {
+  hitlSimulatedState.value = 'pending'
   isSimulatingThinking.value = true
   setTimeout(() => {
     isSimulatingThinking.value = false
-  }, 1800)
+  }, 1400)
+}
+function approveHitlSimulation() {
+  hitlSimulatedState.value = 'approved'
+  isSimulatingThinking.value = true
+  setTimeout(() => {
+    isSimulatingThinking.value = false
+  }, 1200)
 }
 </script>
 
@@ -147,7 +142,7 @@ function triggerAgentSimulation() {
           </div>
           <div class="brand-text-col">
             <span class="brand-name">AI Chat Studio</span>
-            <span class="brand-pill">v1.0 Local-First</span>
+            <span class="brand-pill">Local-First Engine</span>
           </div>
         </div>
 
@@ -189,24 +184,24 @@ function triggerAgentSimulation() {
         <!-- 顶部微胶囊 -->
         <div class="hero-badge">
           <Sparkles :size="14" class="badge-sparkle" />
-          <span>Vue 3 + Fastify 5 · 2026 本地优先全栈 AI 生产力引擎</span>
+          <span>Vue 3.5 + Vite 8 + Fastify 5 · 本地优先全栈 AI 生产力与受控执行引擎</span>
           <span class="badge-dot"></span>
         </div>
 
         <!-- 主标语 -->
         <h1 class="hero-title">
-          让私有知识库与工程排障<br />
-          <span class="gradient-text">拥有企业级大模型决策力</span>
+          私有知识库、工单排障与数据工程<br />
+          <span class="gradient-text">一体化受控 AI 生产力工作台</span>
         </h1>
 
         <!-- 副标语 -->
         <p class="hero-description">
-          为开发者与技术团队打造的双模态 AI 生产力工作台。
-          兼具 <strong>100% 数据本地驻留</strong> 的多模态视觉混合检索 RAG，
-          与集成 <strong>Anthropic MCP 标准协议</strong> 的 ReAct 自主排障 Agent。
+          不止是对话壳子，而是面向工程与业务落地的本地优先全栈平台。
+          融合 <strong>多模态视觉 RAG &amp; 自动评测闭环</strong>、支持 <strong>HITL 人工审批的 400MB Excel 智能引擎</strong>，
+          以及 <strong>出网 PII 可逆脱敏网关与全链路 Trace 诊断</strong>。
         </p>
 
-        <!-- 场景切换胶囊开关 -->
+        <!-- 场景切换胶囊开关（三大核心落地场景） -->
         <div id="scenarios" class="scenario-switch-container">
           <div class="scenario-switch">
             <button
@@ -216,8 +211,18 @@ function triggerAgentSimulation() {
               @click="activeScenario = 'enterprise'"
             >
               <Workflow :size="16" />
-              <span>🏢 企业工单与自主排障</span>
+              <span>企业工单与安全排障</span>
               <span v-if="activeScenario === 'enterprise'" class="active-indicator"></span>
+            </button>
+            <button
+              type="button"
+              class="scenario-btn"
+              :class="{ active: activeScenario === 'excel' }"
+              @click="activeScenario = 'excel'"
+            >
+              <FileSpreadsheet :size="16" />
+              <span>Excel 智能数据工程</span>
+              <span v-if="activeScenario === 'excel'" class="active-indicator"></span>
             </button>
             <button
               type="button"
@@ -226,17 +231,20 @@ function triggerAgentSimulation() {
               @click="activeScenario = 'personal'"
             >
               <Shield :size="16" />
-              <span>🧠 个人与团队私有知识库</span>
+              <span>私有知识库与合规治理</span>
               <span v-if="activeScenario === 'personal'" class="active-indicator"></span>
             </button>
           </div>
 
           <p class="scenario-hint">
             <span v-if="activeScenario === 'enterprise'">
-              🎯 <strong>企业视角</strong>：面对生产故障排查、复杂技术工单，启用 ReAct 思考链路、真实联网搜索、时区计算与断点任务续传。
+              🎯 <strong>工单排障视角</strong>：混合检索三态证据分级防幻觉，结合安全排障 Agent、Anthropic MCP 工具链、断点任务续传与交互式排障演练沙盒。
+            </span>
+            <span v-else-if="activeScenario === 'excel'">
+              📊 <strong>数据工程视角</strong>：13 项受控 Excel 工具覆盖 400MB 大表分页、跨表对账/合并、分合表、图片列无损迁移与公式保护，高危写入强制 HITL 人工审批。
             </span>
             <span v-else>
-              🛡️ <strong>私有化视角</strong>：上传代码、PDF 与架构截图，本地视觉模型智能解析转 Markdown，敏感资产 100% 物理隔离、杜绝外泄。
+              🛡️ <strong>隐私合规视角</strong>：架构图/PDF 本地视觉 OCR 入库，调用云端模型自动执行 PII 可逆占位脱敏与 <code>localOnly</code> 涉密阻断，配套 RAG 自动化评测闭环。
             </span>
           </p>
         </div>
@@ -250,8 +258,8 @@ function triggerAgentSimulation() {
           </button>
 
           <button type="button" class="btn-hero-secondary" @click="scrollToSection('deploy')">
-            <Terminal :size="18" />
-            <span>私有化部署指引 & 源码</span>
+            <Lock :size="18" />
+            <span>了解私有化部署方案</span>
           </button>
         </div>
 
@@ -282,7 +290,7 @@ function triggerAgentSimulation() {
                 @click="activeMockTab = 'agent'"
               >
                 <Bot :size="15" />
-                <span>排障 Agent (MCP)</span>
+                <span>Agent 工坊 (Excel/HITL)</span>
               </button>
               <button
                 type="button"
@@ -331,11 +339,11 @@ function triggerAgentSimulation() {
                       <!-- 真实 RAG 引用芯片卡片 -->
                       <div class="rag-citation-card">
                         <div class="citation-head">
-                          <span class="rag-chip">RAG 混合检索命中</span>
+                          <span class="rag-chip">证据充分 · SUFFICIENT</span>
                           <span class="score-tag">综合分 0.88</span>
-                          <span class="score-sub">向量分: 0.91 · 关键词分: 0.76</span>
+                          <span class="score-sub">向量: 0.91 · FTS5: 0.76 · 🔒 localOnly 已护航</span>
                         </div>
-                        <div class="citation-source">来源文档: <code>ops/nginx_troubleshooting.md (Chunk #4)</code></div>
+                        <div class="citation-source">来源文档: <code>ops/nginx_troubleshooting.md (Chunk #4)</code> · 已启用出网 PII 脱敏门控</div>
                       </div>
                     </div>
                   </div>
@@ -354,53 +362,71 @@ function triggerAgentSimulation() {
                   </div>
                   <div class="preview-status-tag">
                     <Check :size="13" />
-                    <span>沙盒已就绪 · 支持 iframe 隔离热预览</span>
+                    <span>沙盒已就绪 · 支持 iframe 隔离热预览与排障演练沙盒</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- 视窗 2：排障 Agent 与 ReAct 链路 -->
+            <!-- 视窗 2：Agent 工坊（Excel 引擎 + HITL 人工审批 + 全链路 Trace） -->
             <div v-show="activeMockTab === 'agent'" class="mockup-view-pane">
               <div class="agent-trace-shell">
                 <div class="agent-prompt-bar">
-                  <span class="agent-tag">Agent-v1</span>
-                  <span>目标：排查 Vite 生产构建空白屏并验证当前服务器时区配置</span>
-                  <button type="button" class="btn-micro-run" @click="triggerAgentSimulation">
-                    <RotateCcw :size="12" />
-                    <span>重新演练链路</span>
-                  </button>
+                  <div class="agent-prompt-left">
+                    <span class="agent-tag">excel-agent-v1</span>
+                    <span>目标：将「采购底价表.xlsx」跨簿合并进主表，无损迁移商品图片列并过滤高毛利行</span>
+                  </div>
+                  <div class="agent-prompt-right">
+                    <span class="trace-id-pill">Trace: 7f9a2c41</span>
+                    <button type="button" class="btn-micro-run" @click="triggerAgentSimulation">
+                      <RotateCcw :size="12" />
+                      <span>重置演练</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div class="trace-steps">
                   <div class="trace-item thought">
                     <div class="trace-dot"></div>
-                    <div class="trace-label">Thinking (自主思考)</div>
-                    <div class="trace-desc">用户报告 Vite 构建后白屏，需先调用只读工具检索 base 路径与 public 静态目录配置。</div>
+                    <div class="trace-label">
+                      <span>Step 1 · 多表结构审查 &amp; 复合键规划</span>
+                      <span class="tool-tag">excel_inspect / excel_query</span>
+                    </div>
+                    <div class="trace-desc">审查 2 份工作簿（含 <code>=DISPIMG()</code> 嵌入图列与公式保护列），自动采用 <code>[编码 + 产品名称]</code> 复合键匹配，结果暂存寄存器 <code>@query_1</code>。</div>
                   </div>
 
-                  <div class="trace-item tool">
-                    <div class="trace-dot tool-dot"></div>
+                  <div class="trace-item hitl-gate" :class="{ 'is-approved': hitlSimulatedState === 'approved' }">
+                    <div class="trace-dot hitl-dot"></div>
                     <div class="trace-label">
-                      <span>Tool Call: <code>readonly_mcp.read_config</code></span>
-                      <span class="tool-tag">Anthropic MCP 协议</span>
+                      <span>Step 2 · HITL 高危写操作拦截挂起</span>
+                      <span class="risk-tag">{{ hitlSimulatedState === 'approved' ? '已批准 · CAS 恢复' : '高风险 · 待人工审批' }}</span>
                     </div>
-                    <div class="trace-desc">参数: <code>{ "path": "vite.config.ts" }</code> ➔ 返回 <code>base: '/ai/'</code></div>
-                  </div>
-
-                  <div class="trace-item tool">
-                    <div class="trace-dot tool-dot"></div>
-                    <div class="trace-label">
-                      <span>Tool Call: <code>datetime.query_timezone</code></span>
-                      <span class="tool-tag">Native Tool</span>
+                    <div class="trace-desc">
+                      触发 <code>excel_merge</code>（写入跨表列并调用 Python 图像流引擎迁移 128 张主图），Checkpoint 已加密落盘。
                     </div>
-                    <div class="trace-desc">调用原生时间工具验证服务器默认时区: <code>Asia/Shanghai (UTC+8)</code></div>
+                    <div class="hitl-action-row">
+                      <button
+                        v-if="hitlSimulatedState === 'pending'"
+                        type="button"
+                        class="btn-hitl-approve"
+                        @click="approveHitlSimulation"
+                      >
+                        <ShieldCheck :size="13" />
+                        <span>模拟点击：批准并继续执行</span>
+                      </button>
+                      <span v-else class="hitl-approved-note">
+                        <Check :size="13" /> 人工已批准，已从 Checkpoint 无损续跑
+                      </span>
+                    </div>
                   </div>
 
                   <div class="trace-item observation" :class="{ pulse: isSimulatingThinking }">
                     <div class="trace-dot obs-dot"></div>
-                    <div class="trace-label">Observation & Conclusion (诊断结论)</div>
-                    <div class="trace-desc">确认 Nginx 缺少 <code>location /ai/</code> 静态重写路由导致资源 404，已自动生成适配补丁。</div>
+                    <div class="trace-label">
+                      <span>Step 3 · 产物交付 &amp; 不可变版本快照</span>
+                      <span class="tool-tag">Excel Worker + Python 图像流</span>
+                    </div>
+                    <div class="trace-desc">已生成 <code>v2</code> 版本快照与筛选导出文件，公式单元格 0 破坏，128 张商品图片完整保留；同时原生支持 <code>readonly_mcp</code> / <code>web_search</code> / 安全排障 Profile。</div>
                   </div>
                 </div>
               </div>
@@ -445,68 +471,68 @@ function triggerAgentSimulation() {
 
               <div class="compare-footer-bar">
                 <Sparkles :size="14" />
-                <span>支持一键多模型共识归纳 (Consensus Synthesis) · 代码差异 Diff 高亮 · 导出 Markdown 评测报告</span>
+                <span>多模型共识归纳 · 代码行级 Diff 高亮 · 历史脱敏存档（不保存 API Key） · 导出 MD/JSON 报告</span>
               </div>
             </div>
 
-            <!-- 视窗 4：知识库 6 阶段流水线与评测 -->
+            <!-- 视窗 4：知识库 6 阶段流水线与自动评测闭环 -->
             <div v-show="activeMockTab === 'knowledge'" class="mockup-view-pane">
               <div class="kb-demo-shell">
                 <div class="kb-pipeline-header">
                   <div>
-                    <strong>多模态文件入库流水线（实时 SSE 流）</strong>
-                    <p>上传图片/PDF/TXT ➔ 视觉 OCR ➔ 智能切块 ➔ 双路向量化入库</p>
+                    <strong>多模态入库流水线（流式落盘 + 子进程解析 + SSE 实时推流）</strong>
+                    <p>支持 PDF / MD / TXT 与截图架构图 OCR 转 Markdown · 可标记 localOnly 涉密隔离</p>
                   </div>
-                  <span class="status-pill-green">Qdrant / SQLite 向量库状态: 正常</span>
+                  <span class="status-pill-green">SQLite Vector / Qdrant · 健康度正常</span>
                 </div>
 
                 <div class="pipeline-steps">
                   <div class="pipe-step done">
                     <div class="pipe-circle"><Check :size="12" /></div>
-                    <span>Receiving</span>
+                    <span>1. Receiving</span>
                   </div>
                   <div class="pipe-line done"></div>
 
                   <div class="pipe-step done">
                     <div class="pipe-circle"><Check :size="12" /></div>
-                    <span>Parsing (视觉 OCR)</span>
+                    <span>2. Parsing (视觉 OCR)</span>
                   </div>
                   <div class="pipe-line done"></div>
 
                   <div class="pipe-step done">
                     <div class="pipe-circle"><Check :size="12" /></div>
-                    <span>Chunking (700字/100重叠)</span>
+                    <span>3. Chunking (语义切块)</span>
                   </div>
                   <div class="pipe-line done"></div>
 
                   <div class="pipe-step active">
                     <div class="pipe-circle">4</div>
-                    <span>Embedding (bge-m3)</span>
+                    <span>4. Embedding (双路索引)</span>
                   </div>
                   <div class="pipe-line"></div>
 
                   <div class="pipe-step">
                     <div class="pipe-circle">5</div>
-                    <span>Storing (FTS5 + Vector)</span>
+                    <span>5. Storing (FTS5+Vec)</span>
                   </div>
                 </div>
 
                 <div class="eval-metrics-row">
                   <div class="eval-metric-box">
-                    <span class="eval-label">测试集运行</span>
-                    <strong>100% 通过</strong>
+                    <span class="eval-label">AI 自动出题（5 类题型）</span>
+                    <strong>单跳/口语/对抗</strong>
                   </div>
                   <div class="eval-metric-box">
-                    <span class="eval-label">平均命中召回率 (Hit Rate)</span>
-                    <strong>94.6%</strong>
+                    <span class="eval-label">线上难例自动采样</span>
+                    <strong>低分 &amp; 慢查询</strong>
                   </div>
                   <div class="eval-metric-box">
-                    <span class="eval-label">倒数排名 (MRR)</span>
-                    <strong>0.912</strong>
+                    <span class="eval-label">检索质量指标</span>
+                    <strong>HitRate &amp; MRR</strong>
                   </div>
                   <div class="eval-metric-box">
-                    <span class="eval-label">防幻觉摘录准确率</span>
-                    <strong>99.1%</strong>
+                    <span class="eval-label">防幻觉契约断言</span>
+                    <strong>证据分级 &amp; 拒答</strong>
                   </div>
                 </div>
               </div>
@@ -528,20 +554,20 @@ function triggerAgentSimulation() {
         </div>
 
         <div class="metrics-grid">
-          <!-- 卡片 1: 本地隐私安全 -->
+          <!-- 卡片 1: 出网隐私脱敏与涉密门控 -->
           <div class="metric-card metric-card--emerald">
-            <div class="metric-card-watermark">100%</div>
+            <div class="metric-card-watermark">PII</div>
             <div class="metric-card-laser"></div>
             
             <div class="metric-card-top">
               <div class="metric-tag">
                 <span class="tag-code">SEC-01</span>
                 <span class="tag-sep">/</span>
-                <span class="tag-label">物理级隔离</span>
+                <span class="tag-label">隐私脱敏网关</span>
               </div>
               <div class="metric-status-badge">
                 <span class="status-dot"></span>
-                <span>0-Cloud 离线</span>
+                <span>出网前拦截</span>
               </div>
             </div>
 
@@ -554,41 +580,96 @@ function triggerAgentSimulation() {
                   <span class="metric-num">100</span>
                   <span class="metric-unit">%</span>
                 </div>
-                <h4 class="metric-title">本地隐私安全</h4>
+                <h4 class="metric-title">涉密零出网护航</h4>
               </div>
             </div>
 
             <p class="metric-desc">
-              数据保存在浏览器 IndexedDB 与本地后端，拒绝云端隐秘泄露
+              强凭据不可逆擦除、PII 可逆占位流式还原，localOnly 文档强制仅限本地模型
             </p>
 
             <div class="metric-tech-widget widget-storage">
               <div class="widget-route-bar">
                 <span class="route-node">
-                  <Lock :size="11" /> IndexedDB
+                  <Lock :size="11" /> [[PII:N]]
                 </span>
                 <span class="route-arrow">➔</span>
-                <span class="route-node">本地 SQLite</span>
-                <span class="route-deny">✖ 零云端回传</span>
+                <span class="route-node">流式还原</span>
+                <span class="route-deny">✖ 凭据不外传</span>
               </div>
             </div>
 
             <div class="metric-specs-footer">
-              <span class="spec-pill">🔒 浏览器沙盒持久化</span>
-              <span class="spec-pill">🛡️ 密钥零回传</span>
+              <span class="spec-pill">🔒 localOnly 涉密阻断</span>
+              <span class="spec-pill">🛡️ Cookie+CSRF+防爆破</span>
             </div>
           </div>
 
-          <!-- 卡片 2: SSE 上传流水线 -->
+          <!-- 卡片 2: Excel 智能引擎与 HITL 人工审批 -->
+          <div class="metric-card metric-card--purple">
+            <div class="metric-card-watermark">13</div>
+            <div class="metric-card-laser"></div>
+
+            <div class="metric-card-top">
+              <div class="metric-tag">
+                <span class="tag-code">ENG-02</span>
+                <span class="tag-sep">/</span>
+                <span class="tag-label">Excel + HITL</span>
+              </div>
+              <div class="metric-status-badge">
+                <span class="status-dot"></span>
+                <span>400MB 大表</span>
+              </div>
+            </div>
+
+            <div class="metric-card-core">
+              <div class="metric-icon-wrap">
+                <FileSpreadsheet :size="20" />
+              </div>
+              <div class="metric-stat-group">
+                <div class="metric-num-wrap">
+                  <span class="metric-num">13</span>
+                  <span class="metric-unit">项工具</span>
+                </div>
+                <h4 class="metric-title">受控 Excel 数据引擎</h4>
+              </div>
+            </div>
+
+            <p class="metric-desc">
+              跨簿/同簿合并对账、分合表与图片列无损迁移，高危写入强制 HITL 审批续跑
+            </p>
+
+            <div class="metric-tech-widget widget-chips">
+              <div class="protocol-chip">
+                <span class="chip-glow"></span>
+                <strong>HITL</strong> 审批挂起
+              </div>
+              <div class="protocol-chip">
+                <span class="chip-glow"></span>
+                <strong>DISPIMG</strong> 图像迁移
+              </div>
+              <div class="protocol-chip">
+                <span class="chip-glow"></span>
+                <strong>Worker</strong> 隔离执行
+              </div>
+            </div>
+
+            <div class="metric-specs-footer">
+              <span class="spec-pill">📊 冲突协商弹窗</span>
+              <span class="spec-pill">🧱 公式单元格保护</span>
+            </div>
+          </div>
+
+          <!-- 卡片 3: 多模态 RAG 与自动评测 -->
           <div class="metric-card metric-card--cyan">
             <div class="metric-card-watermark">06</div>
             <div class="metric-card-laser"></div>
 
             <div class="metric-card-top">
               <div class="metric-tag">
-                <span class="tag-code">PIPE-02</span>
+                <span class="tag-code">PIPE-03</span>
                 <span class="tag-sep">/</span>
-                <span class="tag-label">视觉 OCR 管线</span>
+                <span class="tag-label">视觉 RAG &amp; 评测</span>
               </div>
               <div class="metric-status-badge">
                 <span class="status-dot"></span>
@@ -605,137 +686,82 @@ function triggerAgentSimulation() {
                   <span class="metric-num">6</span>
                   <span class="metric-unit">阶段</span>
                 </div>
-                <h4 class="metric-title">SSE 上传流水线</h4>
+                <h4 class="metric-title">多模态入库与评测</h4>
               </div>
             </div>
 
             <p class="metric-desc">
-              支持图片视觉 OCR 识别转 Markdown，打通架构图与截图检索
+              流式落盘 + 子进程解析 + 视觉 OCR 转 Markdown，配套 AI 自动出题与线上难例回归
             </p>
 
             <div class="metric-tech-widget widget-pipeline">
               <div class="pipeline-track">
-                <div class="pipeline-step step-done" title="上传"><span>1</span></div>
+                <div class="pipeline-step step-done" title="流式落盘"><span>1</span></div>
                 <div class="pipeline-line"></div>
-                <div class="pipeline-step step-done" title="校验"><span>2</span></div>
+                <div class="pipeline-step step-done" title="视觉OCR"><span>2</span></div>
                 <div class="pipeline-line"></div>
-                <div class="pipeline-step step-active" title="OCR"><span>3</span></div>
+                <div class="pipeline-step step-active" title="语义切块"><span>3</span></div>
                 <div class="pipeline-line"></div>
-                <div class="pipeline-step" title="切块"><span>4</span></div>
+                <div class="pipeline-step" title="向量化"><span>4</span></div>
                 <div class="pipeline-line"></div>
-                <div class="pipeline-step" title="向量"><span>5</span></div>
+                <div class="pipeline-step" title="双路入库"><span>5</span></div>
                 <div class="pipeline-line"></div>
-                <div class="pipeline-step" title="入库"><span>6</span></div>
+                <div class="pipeline-step" title="自动评测"><span>6</span></div>
               </div>
-              <div class="pipeline-label">视觉提取 ➔ 语义切块 ➔ 向量入库</div>
+              <div class="pipeline-label">OCR 识别 ➔ 双路索引 ➔ 难例回归评测</div>
             </div>
 
             <div class="metric-specs-footer">
-              <span class="spec-pill">🖼️ Qwen-VL 视觉解析</span>
-              <span class="spec-pill">⚡ 毫秒级分块广播</span>
+              <span class="spec-pill">🖼️ 截图架构图检索</span>
+              <span class="spec-pill">🎯 三态证据防幻觉</span>
             </div>
           </div>
 
-          <!-- 卡片 3: 3 大协议标准集成 -->
-          <div class="metric-card metric-card--purple">
-            <div class="metric-card-watermark">03</div>
-            <div class="metric-card-laser"></div>
-
-            <div class="metric-card-top">
-              <div class="metric-tag">
-                <span class="tag-code">PROTO-03</span>
-                <span class="tag-sep">/</span>
-                <span class="tag-label">开放互联协议</span>
-              </div>
-              <div class="metric-status-badge">
-                <span class="status-dot"></span>
-                <span>开放协议族</span>
-              </div>
-            </div>
-
-            <div class="metric-card-core">
-              <div class="metric-icon-wrap">
-                <Network :size="20" />
-              </div>
-              <div class="metric-stat-group">
-                <div class="metric-num-wrap">
-                  <span class="metric-num">3</span>
-                  <span class="metric-unit">大协议</span>
-                </div>
-                <h4 class="metric-title">标准无缝集成</h4>
-              </div>
-            </div>
-
-            <p class="metric-desc">
-              深度支持 Ollama、OpenAI 接口规范及 Anthropic MCP 协议
-            </p>
-
-            <div class="metric-tech-widget widget-chips">
-              <div class="protocol-chip">
-                <span class="chip-glow"></span>
-                <strong>Ollama</strong> 本地原语
-              </div>
-              <div class="protocol-chip">
-                <span class="chip-glow"></span>
-                <strong>OpenAI</strong> 标准生态
-              </div>
-              <div class="protocol-chip">
-                <span class="chip-glow"></span>
-                <strong>MCP</strong> 协议扩展
-              </div>
-            </div>
-
-            <div class="metric-specs-footer">
-              <span class="spec-pill">🔌 零侵入热插拔</span>
-              <span class="spec-pill">🌐 工具调用标准化</span>
-            </div>
-          </div>
-
-          <!-- 卡片 4: 0 丢包断点续传恢复 -->
+          <!-- 卡片 4: 断点续传与全链路 Trace -->
           <div class="metric-card metric-card--amber">
             <div class="metric-card-watermark">00</div>
             <div class="metric-card-laser"></div>
 
             <div class="metric-card-top">
               <div class="metric-tag">
-                <span class="tag-code">RES-04</span>
+                <span class="tag-code">OBS-04</span>
                 <span class="tag-sep">/</span>
-                <span class="tag-label">任务守护状态机</span>
+                <span class="tag-label">容灾与链路追踪</span>
               </div>
               <div class="metric-status-badge">
                 <span class="status-dot"></span>
-                <span>幂等生成引擎</span>
+                <span>X-Trace-Id</span>
               </div>
             </div>
 
             <div class="metric-card-core">
               <div class="metric-icon-wrap">
-                <RotateCcw :size="20" />
+                <Activity :size="20" />
               </div>
               <div class="metric-stat-group">
                 <div class="metric-num-wrap">
                   <span class="metric-num">0</span>
                   <span class="metric-unit">丢包</span>
                 </div>
-                <h4 class="metric-title">断点续传恢复</h4>
+                <h4 class="metric-title">断点续传与全链路</h4>
               </div>
             </div>
 
             <p class="metric-desc">
-              基于 Last-Event-ID 与幂等生成任务，断网刷新无损恢复
+              Last-Event-ID 游标重放 + 有界背压队列，全链路 Span 贯通 Worker 与 HITL 断点
             </p>
 
             <div class="metric-tech-widget widget-replay">
               <div class="replay-stream">
                 <span class="pulse-icon"><Zap :size="12" /></span>
-                <span class="replay-text">Last-Event-ID 游标重放</span>
-                <span class="replay-badge">无损续接</span>
+                <span class="replay-text">Trace 串联 + 游标重放</span>
+                <span class="replay-badge">根因归因</span>
               </div>
             </div>
 
             <div class="metric-specs-footer">
-              <span class="spec-pill">🔄 刷新状态不中断</span>
-              <span class="spec-pill">💾 幂等任务锁保护</span>
+              <span class="spec-pill">🔄 刷新断网无损恢复</span>
+              <span class="spec-pill">🔍 trace:inspect 诊断</span>
             </div>
           </div>
         </div>
@@ -752,63 +778,87 @@ function triggerAgentSimulation() {
         </div>
 
         <div class="bento-grid">
-          <!-- 卡片 1 (大卡·视觉多模态 RAG) -->
+          <!-- 卡片 1 (大卡·Excel 智能数据引擎 & HITL 人工审批) -->
           <div class="bento-card bento-span-2 bento-card-gradient">
             <div class="bento-card-inner">
-              <div class="card-tag">核心壁垒 · 多模态视觉 RAG</div>
-              <h3 class="card-title">打破纯文本限制：把流程图与报错截图一并装入知识库</h3>
+              <div class="card-tag">核心突破 · Excel 智能数据引擎 &amp; HITL 审批</div>
+              <h3 class="card-title">13 项受控表格工具：400MB 大表处理、跨表对账与图片列无损迁移</h3>
               <p class="card-desc">
-                无需事先人工转换。上传 PNG/JPG/WebP 格式的架构图或错误堆栈，系统自动调度本地视觉大模型（如 Qwen-VL）提炼结构化 Markdown，切块向量化并写入 SQLite FTS5，使视觉资产也能像文本一样被精准混合召回。
+                基于 Worker 池与 Python 图像流引擎，支持多工作簿绑定、大表分页句柄寄存器、跨簿/同簿 Diff/Merge/Sync/Concat、分表合表以及 WPS <code>DISPIMG</code>/Office 图片列无损迁移；公式单元格自动防破坏拦截，所有高危写操作触发 HITL 挂起审批与业务冲突协商弹窗，Checkpoint 加密落盘，刷新无损续跑。
               </p>
               <div class="card-visual-pill-row">
-                <span class="v-pill">🖼️ 视觉 OCR 结构化提取</span>
-                <span class="v-pill">⚡ 稠密向量 + 稀疏 FTS5 双路排序</span>
-                <span class="v-pill">🎯 智能 RAG 意图门控</span>
-                <span class="v-pill">🛡️ 严格防幻觉来源追溯</span>
+                <span class="v-pill">📊 13 项 Excel 专用工具</span>
+                <span class="v-pill">🛡️ HITL 审批 &amp; 冲突弹窗</span>
+                <span class="v-pill">🖼️ 图片列无损迁移</span>
+                <span class="v-pill">📦 不可变版本快照下载</span>
               </div>
             </div>
           </div>
 
-          <!-- 卡片 2 (中卡·自主排障 Agent) -->
+          <!-- 卡片 2 (中卡·出网隐私脱敏与安全鉴权) -->
           <div class="bento-card">
             <div class="bento-card-inner">
-              <div class="card-tag">实战工具链 · ReAct Agent</div>
-              <h3 class="card-title">集成 Anthropic MCP 标准的受控排障循环</h3>
+              <div class="card-tag">合规防线 · Outbound Privacy</div>
+              <h3 class="card-title">出网 PII 可逆脱敏 &amp; localOnly 涉密门控</h3>
               <p class="card-desc">
-                思考过程、工具调用全链路透明可见。原生挂载实时联网搜索（真实来源 URL）、时区精确推算以及基于 MCP 协议的各类外部扩展工具。
+                外发外部云端模型前自动不可逆擦除密钥/连接串，将手机号、邮箱、内网 IP 等替换为 <code>[[PII:TYPE_N]]</code> 并在流式返回与本地工具调用时精准还原；配套管理员鉴权、强制首次改密、CSRF 与防爆破锁定。
               </p>
               <div class="mini-tool-tags">
-                <code>web_search</code>
-                <code>datetime (IANA)</code>
-                <code>readonly_mcp</code>
-                <code>calculator</code>
+                <code>outboundRedactor</code>
+                <code>localOnly</code>
+                <code>HttpOnly Cookie</code>
+                <code>SSRF 防护</code>
               </div>
             </div>
           </div>
 
-          <!-- 卡片 3 (中卡·多模型同台竞技) -->
+          <!-- 卡片 3 (中卡·全链路可观测性与断点续传) -->
           <div class="bento-card">
             <div class="bento-card-inner">
-              <div class="card-tag">横向竞技场 · Model Arena</div>
-              <h3 class="card-title">并发对比 · 首字延迟 TTFT · 代码差异 Diff</h3>
+              <div class="card-tag">可观测与容灾 · Trace &amp; Resilience</div>
+              <h3 class="card-title">X-Trace-Id 全链路追踪 &amp; 零丢包续传</h3>
               <p class="card-desc">
-                同一难题并发派发给本地 Ollama、云端 Claude 与 OpenAI。实时记录吞吐与延迟，代码行级对比，一键提取共识归纳。
+                HTTP 网关、LLM、Agent Runner、Excel Worker、Python 引擎与跨 HITL 断点共享同一 <code>X-Trace-Id</code>，工作台一键复制并呈现根因摘要；结合 <code>Last-Event-ID</code> 与有界背压队列，断网刷新不丢进度。
               </p>
               <div class="mini-stats-chip">
-                <span>⚡ TTFT 毫秒捕获</span>
-                <span>📊 Markdown/JSON 导出</span>
+                <span>🔍 trace:inspect CLI</span>
+                <span>📈 内置 Dashboard</span>
               </div>
             </div>
           </div>
 
-          <!-- 卡片 4 (中卡·实时沙盒与断点续传) -->
-          <div class="bento-card bento-span-2">
+          <!-- 卡片 4 (大卡·多模态视觉 RAG & 自动评测闭环) -->
+          <div class="bento-card bento-span-2 bento-card-gradient">
             <div class="bento-card-inner">
-              <div class="card-tag">工程底座 · 零白屏与容灾</div>
-              <h3 class="card-title">Web 代码安全隔离预览 · 离线全量工单检索</h3>
+              <div class="card-tag">知识引擎 · 多模态视觉 RAG &amp; 自动评测</div>
+              <h3 class="card-title">从视觉 OCR 入库到 AI 自动出题、线上难例采样的完整评测闭环</h3>
               <p class="card-desc">
-                AI 生成的前端网页可在隔离 iframe 沙盒中直接执行热预览；聊天记录与索引全部沉淀在浏览器 IndexedDB 中，并由后台独立 Web Worker 支撑海量工单的离线秒级检索。
+                上传 PDF、Markdown、代码或架构报错截图，大文件流式落盘并经子进程解析与本地视觉模型转 Markdown，写入 SQLite Vector / Qdrant 与 FTS5 双路混合索引。支持三态证据分级（充分/低证据/无证据）防幻觉，并内置逆向切片 AI 自动出题与生产日志难例采样回归评测面板。
               </p>
+              <div class="card-visual-pill-row">
+                <span class="v-pill">🖼️ 视觉 OCR 结构化入库</span>
+                <span class="v-pill">⚡ 向量 + FTS5 双路检索</span>
+                <span class="v-pill">🧪 5 类题型自动出题</span>
+                <span class="v-pill">📉 线上低分/慢查询采样</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 卡片 5 (全宽·多协议 Agent、多模型竞技场与双沙盒生态) -->
+          <div class="bento-card bento-span-3">
+            <div class="bento-card-inner">
+              <div class="card-tag">多模型生态 · Arena, MCP &amp; Dual Sandbox</div>
+              <h3 class="card-title">四大模型/工具协议统一调度 · 多模型竞技场 · 双重离线沙盒体验</h3>
+              <p class="card-desc">
+                原生打通 Ollama、OpenAI、Anthropic 及 MCP 只读协议，支持 5 套 Agent Profile（安全排障、综合 MCP、Excel 数据、计算/时区）与本地/云端双并发队列；竞技场提供并发 TTFT 捕获、代码行级 Diff、共识归纳与无密钥脱敏历史；前端集成安全隔离 iframe Web 代码预览、Web Worker 离线全文检索，以及内置“生产白屏 / Vite 404”交互式排障演示沙盒。
+              </p>
+              <div class="mini-tool-tags">
+                <code>Ollama / OpenAI / Anthropic</code>
+                <code>Anthropic MCP</code>
+                <code>TTFT + Diff + 共识归纳</code>
+                <code>iframe 代码沙盒</code>
+                <code>Demo 交互式演练沙盒</code>
+              </div>
             </div>
           </div>
         </div>
@@ -828,24 +878,24 @@ function triggerAgentSimulation() {
 
           <div class="arch-telemetry-strip">
             <div class="telemetry-stat">
-              <span class="telemetry-lbl">核心路由延迟</span>
-              <strong class="telemetry-num">&lt; 1.2ms</strong>
+              <span class="telemetry-lbl">核心引擎</span>
+              <strong class="telemetry-num">Fastify 5 + Worker 池</strong>
             </div>
             <div class="telemetry-divider">/</div>
             <div class="telemetry-stat">
-              <span class="telemetry-lbl">事件循环吞吐</span>
-              <strong class="telemetry-num">40,000+ Req/s</strong>
+              <span class="telemetry-lbl">出网隐私</span>
+              <strong class="telemetry-num">PII 脱敏 + localOnly</strong>
             </div>
             <div class="telemetry-divider">/</div>
             <div class="telemetry-stat">
-              <span class="telemetry-lbl">端侧数据隔离</span>
-              <strong class="telemetry-num">100% 本地闭环</strong>
+              <span class="telemetry-lbl">任务容灾</span>
+              <strong class="telemetry-num">HITL Checkpoint + Trace</strong>
             </div>
           </div>
         </div>
 
         <div class="arch-topology">
-          <!-- ── 节点 1：前端工程工作台 (Vue 3) ── -->
+          <!-- ── 节点 1：前端工程工作台 (Vue 3.5) ── -->
           <div class="arch-node-col client-col">
             <div class="node-glow-bar glow-client"></div>
             <div class="arch-node-header">
@@ -854,7 +904,7 @@ function triggerAgentSimulation() {
               </div>
               <div class="header-text-group">
                 <div class="node-layer-tag">LAYER 01 · CLIENT</div>
-                <h3 class="node-main-title">前端工程工作台 (Vue 3)</h3>
+                <h3 class="node-main-title">前端工程工作台 (Vue 3.5)</h3>
               </div>
               <span class="status-pill status-client">Client Sandboxed</span>
             </div>
@@ -864,10 +914,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">01</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">4 大专属工作区模式</span>
+                    <span class="node-name">4 大工作区 + 交互演示沙盒</span>
                     <span class="node-tag">Workspace</span>
                   </div>
-                  <div class="node-sub">智能对话 · Agent 工坊 · 竞技场 · 知识库</div>
+                  <div class="node-sub">工单决策 · Agent 工坊 · 模型竞技场 · 知识库与评测</div>
                 </div>
               </div>
 
@@ -875,10 +925,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">02</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">IndexedDB 本地隐私数据库</span>
-                    <span class="node-tag">Privacy</span>
+                    <span class="node-name">HITL 审批 &amp; 冲突决策交互</span>
+                    <span class="node-tag">Human-in-Loop</span>
                   </div>
-                  <div class="node-sub">浏览器端离线持久化，拒绝云端隐秘泄露</div>
+                  <div class="node-sub">高危参数审核编辑、主键冲突弹窗决策、Trace 根因复制</div>
                 </div>
               </div>
 
@@ -886,10 +936,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">03</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">Web Worker 离线全文索引</span>
-                    <span class="node-tag">Worker</span>
+                    <span class="node-name">IndexedDB + Web Worker 检索</span>
+                    <span class="node-tag">Local-First</span>
                   </div>
-                  <div class="node-sub">后台线程分词与倒排检索，主线程 0 掉帧</div>
+                  <div class="node-sub">离线持久化与后台分词倒排检索，支持直连/后端双模式</div>
                 </div>
               </div>
 
@@ -897,17 +947,17 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">04</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">安全隔离 iframe 代码预览</span>
+                    <span class="node-name">隔离 iframe 代码预览沙盒</span>
                     <span class="node-tag">Sandbox</span>
                   </div>
-                  <div class="node-sub">HTML/Vue/React 实时渲染与跨域严格拦截</div>
+                  <div class="node-sub">DOMPurify 清洗 + 独立预览页，HTML/JS 安全实时渲染</div>
                 </div>
               </div>
             </div>
 
             <div class="node-footer-specs">
-              <span class="spec-code">Vite 6</span>
-              <span class="spec-code">Pinia Store</span>
+              <span class="spec-code">Vite 8 / Rolldown</span>
+              <span class="spec-code">Dexie IndexedDB</span>
               <span class="spec-code">Web Workers</span>
             </div>
           </div>
@@ -919,12 +969,12 @@ function triggerAgentSimulation() {
             </div>
             <div class="connector-badge">
               <span class="flow-symbol">⚡</span>
-              <span class="flow-text">SSE / HTTP/2</span>
+              <span class="flow-text">SSE + Last-Event-ID</span>
             </div>
             <div class="connector-pipe pipe-backward">
               <span class="pipe-pulse"></span>
             </div>
-            <div class="connector-sub">NDJSON 流式管道</div>
+            <div class="connector-sub">有界背压流式管道</div>
           </div>
 
           <!-- ── 节点 2：Fastify 5 服务引擎 (Node.js) - 核心枢纽 ── -->
@@ -946,10 +996,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num bullet-hub">01</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">毫秒级异步路由 (TypeScript)</span>
-                    <span class="node-tag tag-purple">Fast Router</span>
+                    <span class="node-name">持久化 Run &amp; HITL Checkpoint</span>
+                    <span class="node-tag tag-purple">Resumable</span>
                   </div>
-                  <div class="node-sub">Find-My-Way 高速基数树分发，极低内存驻留</div>
+                  <div class="node-sub">Chat/Agent 断点续传、CAS 审批事务与高危工具加密挂起续跑</div>
                 </div>
               </div>
 
@@ -957,10 +1007,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num bullet-hub">02</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">SSE / NDJSON 实时事件重放</span>
-                    <span class="node-tag tag-purple">Streaming</span>
+                    <span class="node-name">Excel Worker 池 + Python 图像流</span>
+                    <span class="node-tag tag-purple">Data Engine</span>
                   </div>
-                  <div class="node-sub">分块背压感知直出，保障超长上下文无卡顿</div>
+                  <div class="node-sub">13 工具链、400MB 流式落盘、工作簿锁与 DISPIMG 图片迁移</div>
                 </div>
               </div>
 
@@ -968,10 +1018,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num bullet-hub">03</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">可恢复任务管理 (Last-Event-ID)</span>
-                    <span class="node-tag tag-purple">Resumable</span>
+                    <span class="node-name">出网隐私脱敏网关 &amp; 会话鉴权</span>
+                    <span class="node-tag tag-purple">Privacy</span>
                   </div>
-                  <div class="node-sub">断网与页面刷新无损回放，游标幂等状态锁</div>
+                  <div class="node-sub">PII 可逆流式还原、localOnly 拦截、Cookie/CSRF 与防爆破</div>
                 </div>
               </div>
 
@@ -979,10 +1029,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num bullet-hub">04</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">内置可观测性仪表盘 Dashboard</span>
+                    <span class="node-name">全链路 Trace Span 与 Dashboard</span>
                     <span class="node-tag tag-purple">Telemetry</span>
                   </div>
-                  <div class="node-sub">实时吞吐量统计、Agent 执行轨迹与系统指标</div>
+                  <div class="node-sub">跨异步/Worker/HITL 串联追踪、脱敏根因归因与 CLI 排障</div>
                 </div>
               </div>
 
@@ -990,19 +1040,19 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num bullet-hub">05</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">敏感密钥自动脱敏与安全策略</span>
-                    <span class="node-tag tag-purple">Security</span>
+                    <span class="node-name">RAG 评测引擎 &amp; 本地/云端双队列</span>
+                    <span class="node-tag tag-purple">Eval &amp; Queue</span>
                   </div>
-                  <div class="node-sub">请求日志自动过滤脱敏，CORS / 速率熔断防护</div>
+                  <div class="node-sub">逆向切片出题、线上难例采样与并发闸门限流调度</div>
                 </div>
               </div>
             </div>
 
             <div class="node-footer-specs">
-              <span class="spec-code hub-spec">Node 20+</span>
+              <span class="spec-code hub-spec">Fastify 5</span>
               <span class="spec-code hub-spec">TypeScript</span>
-              <span class="spec-code hub-spec">High Concurrency</span>
-              <span class="spec-code hub-spec">Zero Leak</span>
+              <span class="spec-code hub-spec">Worker Pool</span>
+              <span class="spec-code hub-spec">Privacy Gate</span>
             </div>
           </div>
 
@@ -1013,15 +1063,15 @@ function triggerAgentSimulation() {
             </div>
             <div class="connector-badge">
               <span class="flow-symbol">🔮</span>
-              <span class="flow-text">JSON-RPC / REST</span>
+              <span class="flow-text">MCP / REST / IPC</span>
             </div>
             <div class="connector-pipe pipe-backward">
               <span class="pipe-pulse"></span>
             </div>
-            <div class="connector-sub">双路检索与调度</div>
+            <div class="connector-sub">脱敏调度与双路检索</div>
           </div>
 
-          <!-- ── 节点 3：混合检索与模型层 ── -->
+          <!-- ── 节点 3：多库存储与模型层 ── -->
           <div class="arch-node-col storage-col">
             <div class="node-glow-bar glow-storage"></div>
             <div class="arch-node-header">
@@ -1029,8 +1079,8 @@ function triggerAgentSimulation() {
                 <Database :size="18" />
               </div>
               <div class="header-text-group">
-                <div class="node-layer-tag">LAYER 03 · INFERENCE</div>
-                <h3 class="node-main-title">混合检索与模型层</h3>
+                <div class="node-layer-tag">LAYER 03 · STORAGE &amp; MODELS</div>
+                <h3 class="node-main-title">多库持久化与模型生态层</h3>
               </div>
               <span class="status-pill status-storage">Hybrid Core</span>
             </div>
@@ -1040,10 +1090,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">01</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">SQLite Vector / Qdrant 向量库</span>
-                    <span class="node-tag">Vector</span>
+                    <span class="node-name">SQLite Vector / Qdrant + FTS5</span>
+                    <span class="node-tag">Hybrid RAG</span>
                   </div>
-                  <div class="node-sub">稠密向量嵌入，余弦相似度高维语义最近邻</div>
+                  <div class="node-sub">稠密语义向量 + BM25 稀疏检索与三态证据分级</div>
                 </div>
               </div>
 
@@ -1051,10 +1101,10 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">02</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">SQLite FTS5 BM25 全文检索</span>
-                    <span class="node-tag">FTS5</span>
+                    <span class="node-name">3 大业务状态 SQLite 专库</span>
+                    <span class="node-tag">Persistence</span>
                   </div>
-                  <div class="node-sub">关键词稀疏检索与双路 RRF 混合重排评分</div>
+                  <div class="node-sub">auth 鉴权 · generation 断点事件 · observability Trace 库</div>
                 </div>
               </div>
 
@@ -1063,9 +1113,9 @@ function triggerAgentSimulation() {
                 <div class="node-content">
                   <div class="node-title-row">
                     <span class="node-name">本地 Ollama (对话 + 视觉 OCR)</span>
-                    <span class="node-tag">Ollama</span>
+                    <span class="node-tag">Local LLM</span>
                   </div>
-                  <div class="node-sub">Qwen2.5 / DeepSeek / 视觉架构图结构化转 Markdown</div>
+                  <div class="node-sub">Qwen / DeepSeek 本地推理，截图与架构图转 Markdown</div>
                 </div>
               </div>
 
@@ -1073,16 +1123,16 @@ function triggerAgentSimulation() {
                 <div class="node-bullet-num">04</div>
                 <div class="node-content">
                   <div class="node-title-row">
-                    <span class="node-name">OpenAI / Claude / MCP 协议</span>
+                    <span class="node-name">OpenAI / Anthropic / MCP</span>
                     <span class="node-tag">Ecosystem</span>
                   </div>
-                  <div class="node-sub">无缝对接云端旗舰模型与 Anthropic MCP 工具规范</div>
+                  <div class="node-sub">三协议统一流式输出、三段式超时与外部 MCP 工具扩展</div>
                 </div>
               </div>
             </div>
 
             <div class="node-footer-specs">
-              <span class="spec-code">SQLite Vector</span>
+              <span class="spec-code">4x SQLite + Qdrant</span>
               <span class="spec-code">FTS5 BM25</span>
               <span class="spec-code">Anthropic MCP</span>
             </div>
@@ -1096,8 +1146,8 @@ function triggerAgentSimulation() {
       <div class="container">
         <div class="section-heading text-center">
           <span class="sub-badge">Deployment Guide</span>
-          <h2 class="section-title">线上即刻体验 · 本地私有化深度掌控</h2>
-          <p class="section-desc">云端体验前端工作台交互，本地运行 Fastify 守护绝对数据隐私。</p>
+          <h2 class="section-title">线上即刻体验 · 私有化按需交付</h2>
+          <p class="section-desc">在线版支持直接体验前端工作台核心交互；完整本地私有化版本及后端能力暂不开放公开演示与下载，请联系作者获取。</p>
         </div>
 
         <div class="deploy-comparison-grid">
@@ -1108,14 +1158,14 @@ function triggerAgentSimulation() {
             <p class="deploy-card-desc">专供快速体验界面交互、多模型横评逻辑与内置排障演练沙盒。</p>
 
             <ul class="deploy-feature-list">
-              <li><Check :size="15" class="green-check" /> 体验现代 UI 界面、自适应暗黑科技质感</li>
-              <li><Check :size="15" class="green-check" /> 多模型并发对比与代码 Diff 差异高亮</li>
-              <li><Check :size="15" class="green-check" /> 内置故障排查沙盒（Vite 404、生产白屏案例）</li>
-              <li><Check :size="15" class="green-check" /> 纯浏览器端 IndexedDB 隐私数据存储</li>
+              <li><Check :size="15" class="green-check" /> 直连主流模型 API，体验自适应亮暗双主题工作台</li>
+              <li><Check :size="15" class="green-check" /> 多模型并发对比、代码 Diff 高亮与无密钥历史存档</li>
+              <li><Check :size="15" class="green-check" /> 内置交互式排障演练沙盒（Vite 404、生产白屏导览案例）</li>
+              <li><Check :size="15" class="green-check" /> 浏览器端 IndexedDB 存储 + Web Worker 离线全文检索</li>
             </ul>
 
             <div class="deploy-notice-box">
-              <span>ℹ️ 提示：受限于线上沙盒环境，涉及本地大模型 OCR 与私有知识库深度切块入库，需搭配本地后端运行。</span>
+              <span>ℹ️ 提示：受限于纯前端环境，400MB Excel 引擎、HITL 断点续跑、视觉 OCR 入库、出网脱敏网关与自动评测需搭配本地后端运行。</span>
             </div>
 
             <button type="button" class="btn-deploy-action" @click="handleEnterWorkspace('chat')">
@@ -1128,28 +1178,24 @@ function triggerAgentSimulation() {
           <div class="deploy-card private-card">
             <div class="deploy-status-tag purple-tag">🔒 企业级私有化 · 100% 物理隔离</div>
             <h3 class="deploy-card-title">本地完整私有版</h3>
-            <p class="deploy-card-desc">完整解锁 Fastify 5、Ollama 视觉大模型、Qdrant 向量库与真实 MCP 工具。</p>
+            <p class="deploy-card-desc">完整解锁 Fastify 5 后端引擎、Excel 数据处理与 HITL 审批、视觉 OCR、出网脱敏网关与全链路 Trace 诊断。</p>
 
             <ul class="deploy-feature-list">
-              <li><Check :size="15" class="purple-check" /> 独享本地视觉大模型图片/架构图 OCR 识别</li>
-              <li><Check :size="15" class="purple-check" /> 本地 SQLite / Qdrant 稠密向量库与 FTS5 双路检索</li>
-              <li><Check :size="15" class="purple-check" /> 真实执行 MCP 工具链、联网搜索与断点续传任务</li>
-              <li><Check :size="15" class="purple-check" /> 数据 100% 留存在本地内网，零泄露风险</li>
+              <li><Check :size="15" class="purple-check" /> 13 项 Excel 工具、400MB 大表处理、图片列无损迁移与 HITL 审批</li>
+              <li><Check :size="15" class="purple-check" /> 视觉 OCR 入库、SQLite/Qdrant 混合检索与 AI 自动出题评测闭环</li>
+              <li><Check :size="15" class="purple-check" /> 出网 PII 可逆脱敏、localOnly 涉密门控与管理员鉴权防爆破</li>
+              <li><Check :size="15" class="purple-check" /> 真实 MCP 工具链、Last-Event-ID 断点续传与全链路 Trace 仪表盘</li>
             </ul>
 
-            <!-- 终端极速命令框 -->
-            <div class="terminal-box">
-              <div class="terminal-bar">
-                <span class="term-dot"></span>
-                <span class="term-title">Quickstart CLI</span>
-                <button type="button" class="btn-copy-code" @click="handleCopyCommand">
-                  <Check v-if="copiedCommand" :size="12" />
-                  <Copy v-else :size="12" />
-                  <span>{{ copiedCommand ? '已复制命令' : '复制命令' }}</span>
-                </button>
-              </div>
-              <pre class="terminal-code"><code>{{ deployCommand }}</code></pre>
+            <div class="deploy-notice-box private-notice">
+              <span>🔐 获取说明：本地完整私有版不提供公开展示环境与直接下载地址。如需预约深度演示、私有化部署交付或获取完整前后端源码，请联系作者沟通。</span>
             </div>
+
+            <button type="button" class="btn-deploy-action btn-deploy-private" @click="scrollToSection('contact')">
+              <MessageSquare :size="15" />
+              <span>联系作者获取私有化方案</span>
+              <ArrowRight :size="15" />
+            </button>
           </div>
         </div>
       </div>
@@ -1171,7 +1217,7 @@ function triggerAgentSimulation() {
             </div>
 
             <p class="contact-intro">
-              如果您对 <strong>本地大模型知识库定制、企业级 Agent 排障决策台、前后端完整源码获取或架构方案</strong> 有任何想法，欢迎直接联系我交流探讨！
+              如果您对 <strong>私有知识库与自动评测、Excel 智能数据 Agent 与 HITL 审批闭环、出网隐私脱敏方案或完整源码</strong> 有任何需求，欢迎直接联系交流！
             </p>
 
             <div class="contact-channels">
@@ -1199,22 +1245,22 @@ function triggerAgentSimulation() {
               <div class="service-item">
                 <div class="service-dot"></div>
                 <div>
-                  <strong>前后端完整源码与部署脚手架</strong>
-                  <p>获取经过严格测试的工程工程代码、配置文件模板与验证套件。</p>
+                  <strong>前后端完整源码与自动化验证套件</strong>
+                  <p>获取完整工程代码、环境变量模板以及覆盖 RAG、Excel、HITL、脱敏与 Trace 的回归测试脚本。</p>
                 </div>
               </div>
               <div class="service-item">
                 <div class="service-dot"></div>
                 <div>
-                  <strong>企业私有知识库 / Agent 定制开发</strong>
-                  <p>根据团队业务文档、报错日志与技术支持系统进行定制化落地。</p>
+                  <strong>企业私有知识库 / 受控 Agent 定制落地</strong>
+                  <p>结合团队文档、Excel 业务报表、工单排障流程与合规脱敏要求进行深度定制。</p>
                 </div>
               </div>
               <div class="service-item">
                 <div class="service-dot"></div>
                 <div>
-                  <strong>技术架构与模型评测咨询</strong>
-                  <p>交流多模态视觉 RAG 召回调优、MCP 协议挂载与高并发流式服务。</p>
+                  <strong>架构调优与 RAG 评测咨询</strong>
+                  <p>交流多模态视觉 RAG 召回评测、HITL Checkpoint 状态机、MCP 挂载与全链路可观测性。</p>
                 </div>
               </div>
             </div>
@@ -1232,10 +1278,12 @@ function triggerAgentSimulation() {
         </div>
 
         <div class="footer-tags">
-          <span class="tech-tag">Vue 3</span>
+          <span class="tech-tag">Vue 3.5</span>
+          <span class="tech-tag">Vite 8</span>
           <span class="tech-tag">Fastify 5</span>
           <span class="tech-tag">TypeScript</span>
-          <span class="tech-tag">Ollama</span>
+          <span class="tech-tag">Excel + HITL</span>
+          <span class="tech-tag">PII Redactor</span>
           <span class="tech-tag">SQLite / Qdrant</span>
           <span class="tech-tag">Anthropic MCP</span>
         </div>
@@ -1550,11 +1598,13 @@ function triggerAgentSimulation() {
 /* 场景切换胶囊 */
 .scenario-switch-container {
   margin: 0 auto 36px;
-  max-width: 660px;
+  max-width: 820px;
 }
 
 .scenario-switch {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1);
   padding: 4px;
@@ -1880,10 +1930,39 @@ function triggerAgentSimulation() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   background: rgba(255, 255, 255, 0.04);
   padding: 10px 14px;
   border-radius: 8px;
   font-size: 0.85rem;
+}
+
+.agent-prompt-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 240px;
+  text-align: left;
+}
+
+.agent-prompt-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.trace-id-pill {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.72rem;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  padding: 3px 8px;
+  border-radius: 6px;
 }
 
 .agent-tag {
@@ -1937,7 +2016,77 @@ function triggerAgentSimulation() {
 }
 
 .tool-dot { background: #38bdf8; }
+.hitl-dot { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.65); }
 .obs-dot { background: #10b981; }
+
+.trace-item.hitl-gate {
+  border-color: rgba(245, 158, 11, 0.32);
+  background: rgba(245, 158, 11, 0.06);
+  transition: all 0.25s;
+}
+
+.trace-item.hitl-gate.is-approved {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.trace-item.hitl-gate.is-approved .hitl-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.65);
+}
+
+.risk-tag {
+  font-size: 0.68rem;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.trace-item.hitl-gate.is-approved .risk-tag {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.hitl-action-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-hitl-approve {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.24));
+  color: #fde68a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-hitl-approve:hover {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.38), rgba(217, 119, 6, 0.38));
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.hitl-approved-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #34d399;
+}
 
 .trace-label {
   font-size: 0.8rem;
@@ -2700,6 +2849,10 @@ function triggerAgentSimulation() {
   grid-column: span 2;
 }
 
+.bento-span-3 {
+  grid-column: span 3;
+}
+
 .bento-card {
   background: rgba(18, 20, 32, 0.6);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -3326,9 +3479,25 @@ function triggerAgentSimulation() {
   text-align: center;
 }
 
+.deploy-notice-box.private-notice {
+  border-left-color: #a855f7;
+  background: rgba(168, 85, 247, 0.08);
+  color: #cbd5e1;
+}
+
 .btn-deploy-action:hover {
   background: #059669;
   transform: translateY(-1px);
+}
+
+.btn-deploy-private {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.32);
+}
+
+.btn-deploy-private:hover {
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.45);
 }
 
 /* 终端代码框 */
@@ -3661,7 +3830,8 @@ function triggerAgentSimulation() {
 @media (max-width: 992px) {
   .nav-links { display: none; }
   .bento-grid { grid-template-columns: 1fr; }
-  .bento-span-2 { grid-column: span 1; }
+  .bento-span-2,
+  .bento-span-3 { grid-column: span 1; }
   .pane-split { grid-template-columns: 1fr; }
   .compare-matrix { grid-template-columns: 1fr; }
   .arch-topology {
@@ -4420,6 +4590,49 @@ function triggerAgentSimulation() {
   color: #57607a;
 }
 
+.showcase-shell.theme-light .trace-id-pill {
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.1);
+  border-color: rgba(14, 165, 233, 0.28);
+}
+
+.showcase-shell.theme-light .trace-item.hitl-gate {
+  background: rgba(245, 158, 11, 0.06);
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.showcase-shell.theme-light .trace-item.hitl-gate.is-approved {
+  background: rgba(16, 185, 129, 0.06);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.showcase-shell.theme-light .risk-tag {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.3);
+  color: #b45309;
+}
+
+.showcase-shell.theme-light .trace-item.hitl-gate.is-approved .risk-tag {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: #047857;
+}
+
+.showcase-shell.theme-light .btn-hitl-approve {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.38);
+  color: #92400e;
+}
+
+.showcase-shell.theme-light .btn-hitl-approve:hover {
+  background: rgba(245, 158, 11, 0.24);
+  color: #78350f;
+}
+
+.showcase-shell.theme-light .hitl-approved-note {
+  color: #047857;
+}
+
 .showcase-shell.theme-light .compare-col {
   background: #ffffff;
   border: 1px solid rgba(226, 232, 244, 0.9);
@@ -4797,6 +5010,12 @@ function triggerAgentSimulation() {
   background: rgba(2, 132, 199, 0.06);
   color: #0284c7;
   border-left-color: #0284c7;
+}
+
+.showcase-shell.theme-light .deploy-notice-box.private-notice {
+  background: rgba(139, 92, 246, 0.06);
+  color: #6d28d9;
+  border-left-color: #8b5cf6;
 }
 
 .showcase-shell.theme-light .terminal-box {

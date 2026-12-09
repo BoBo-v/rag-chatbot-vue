@@ -42,3 +42,5 @@ coverage/
 目标计划.md
 样式重构开发记录.md
 项目调用流程图.md
+/.codegraph/
+/.claude/
